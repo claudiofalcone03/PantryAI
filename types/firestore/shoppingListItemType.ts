@@ -15,6 +15,7 @@ export interface ShoppingListItem {
   listItemReservedAt?: Timestamp | null;
   listItemPurchasedBy?: PantryMember["memberName"] 
   listItemPurchasedAt?: Timestamp | null;
+  listItemNote?: string; // Nota personalizzata per l'alimento nella spesa
   listItemCreatedAt: Timestamp;
   listItemUpdatedAt?: Timestamp;
   //listItemSyncToInventory?: boolean; // se true, al purchase sincronizzi inventory

@@ -257,6 +257,20 @@ export async function updateShoppingListItemStatus(
   dispatchShoppingListEvents(false);
 }
 
+// Aggiorna o rimuove la nota di un elemento nella lista della spesa
+export async function updateShoppingListItemNote(
+  listItemId: string,
+  note: string | null
+): Promise<void> {
+  const itemRef = doc(db, "shoppingListItems", listItemId);
+  const cleanNote = note ? note.trim() : "";
+  await updateDoc(itemRef, {
+    listItemNote: cleanNote || null,
+    listItemUpdatedAt: serverTimestamp(),
+  });
+  dispatchShoppingListEvents(false);
+}
+
 // Helper per determinare la categoria di un alimento se non specificata
 function guessFoodCategory(itemName: string): string {
   const name = itemName.toLowerCase();

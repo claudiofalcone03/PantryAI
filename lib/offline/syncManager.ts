@@ -157,6 +157,16 @@ async function executeSingleMutation(mutation: OfflineMutation): Promise<void> {
       break;
     }
 
+    case "UPDATE_SHOPPING_NOTE": {
+      if (!docId) return;
+      const ref = doc(db, "shoppingListItems", docId);
+      await updateDoc(ref, {
+        listItemNote: payload.note || null,
+        listItemUpdatedAt: serverTimestamp(),
+      });
+      break;
+    }
+
     case "ADD_SHOPPING_ITEM": {
       await addDoc(collection(db, "shoppingListItems"), {
         listItemPantryId: mutation.pantryId,

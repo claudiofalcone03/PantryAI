@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useState, useRef } from "react";
-import { Check, Hand, Trash2, Loader2 } from "lucide-react";
+import { Check, Hand, Trash2, Loader2, StickyNote } from "lucide-react";
 import type { ShoppingListItem as ShoppingListItemType } from "@/types/firestore/shoppingListItemType";
 import type { Product } from "@/types/firestore/productType";
-import { updateShoppingListItemStatus, deleteShoppingListItem } from "@/lib/firestore/shoppingList";
+import { updateShoppingListItemStatus, deleteShoppingListItem, updateShoppingListItemNote } from "@/lib/firestore/shoppingList";
 import { auth } from "@/lib/firebase";
 import { enqueueOfflineMutation } from "@/lib/offline/indexedDb";
 import { getFoodIcon } from "@/lib/utils/foodIcons";
+import { ShoppingListItemNoteModal } from "@/components/popups/ShoppingListItemNoteModal";
 
 interface ShoppingListItemProps {
   item: ShoppingListItemType;
@@ -18,6 +19,37 @@ interface ShoppingListItemProps {
 export function ShoppingListItem({ item, product, onItemUpdated }: ShoppingListItemProps) {
   const [isUpdating, setIsUpdating] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
+
+  const handleSaveNote = async (newNote: string) => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      await enqueueOfflineMutation({
+        type: "UPDATE_SHOPPING_NOTE",
+        pantryId: item.listItemPantryId || "",
+        docId: item.listItemId,
+        payload: { note: newNote },
+        createdAt: Date.now(),
+      });
+    } else {
+      await updateShoppingListItemNote(item.listItemId, newNote);
+    }
+    onItemUpdated();
+  };
+
+  const handleDeleteNote = async () => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      await enqueueOfflineMutation({
+        type: "UPDATE_SHOPPING_NOTE",
+        pantryId: item.listItemPantryId || "",
+        docId: item.listItemId,
+        payload: { note: null },
+        createdAt: Date.now(),
+      });
+    } else {
+      await updateShoppingListItemNote(item.listItemId, null);
+    }
+    onItemUpdated();
+  };
 
   // Gesto Swipe su Mobile (da destra verso sinistra)
   const [swipeOffset, setSwipeOffset] = useState(0);
@@ -255,8 +287,26 @@ export function ShoppingListItem({ item, product, onItemUpdated }: ShoppingListI
                 In dispensa: {product.productQuantity} {product.productUnitOfMeasure || "pz"}
               </div>
             )}
+            {item.listItemNote && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsNoteModalOpen(true);
+                }}
+                title="Modifica nota del prodotto"
+                className={`mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-left text-xs font-normal border transition-colors cursor-pointer max-w-full group/notebtn ${
+                  isPurchased
+                    ? "bg-zinc-100/70 dark:bg-zinc-800/50 border-zinc-200 dark:border-zinc-700 text-zinc-400 dark:text-zinc-500 line-through"
+                    : "bg-amber-50/80 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/50"
+                }`}
+              >
+                <StickyNote className="w-3 h-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="truncate">{item.listItemNote}</span>
+              </button>
+            )}
             {isReserved && !isPurchased && (
-              <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+              <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium mt-0.5">
                 Prenotato da {item.listItemReservedBy || "qualcuno"}
               </span>
             )}
@@ -264,6 +314,23 @@ export function ShoppingListItem({ item, product, onItemUpdated }: ShoppingListI
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Bottone Nota */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsNoteModalOpen(true);
+            }}
+            title={item.listItemNote ? "Modifica nota" : "Aggiungi nota"}
+            className={`w-7.5 h-7.5 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center transition-colors border cursor-pointer ${
+              item.listItemNote
+                ? "bg-amber-100/80 border-amber-300 text-amber-800 dark:bg-amber-950/60 dark:border-amber-700 dark:text-amber-300 hover:bg-amber-200/80 dark:hover:bg-amber-900/60 shadow-2xs"
+                : "bg-zinc-50 border-zinc-200 text-zinc-400 hover:text-amber-600 hover:bg-amber-50 hover:border-amber-200 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-500 dark:hover:text-amber-400 dark:hover:bg-amber-950/20"
+            }`}
+          >
+            <StickyNote className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${item.listItemNote ? "fill-current" : ""}`} />
+          </button>
+
           {/* Bottone "Lo Compro Io" */}
           {!isPurchased && (
             <button
@@ -298,6 +365,15 @@ export function ShoppingListItem({ item, product, onItemUpdated }: ShoppingListI
           </button>
         </div>
       </div>
+
+      <ShoppingListItemNoteModal
+        isOpen={isNoteModalOpen}
+        onClose={() => setIsNoteModalOpen(false)}
+        itemName={item.listItemName}
+        initialNote={item.listItemNote || ""}
+        onSaveNote={handleSaveNote}
+        onDeleteNote={handleDeleteNote}
+      />
     </div>
   );
 }
