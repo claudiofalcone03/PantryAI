@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { X, Plus, Trash2, RotateCcw, Tag } from "lucide-react";
 import { updatePantryCategories, updatePantryCategoryIcons } from "@/lib/firestore/pantries";
 import { DEFAULT_PANTRY_CATEGORIES } from "@/types/firestore/pantryType";
-import { CATEGORY_FALLBACK_EMOJIS, POPULAR_FOOD_EMOJIS } from "@/lib/utils/foodIcons";
+import { CATEGORY_FALLBACK_EMOJIS, ITEM_EMOJI_GROUPS } from "@/lib/utils/foodIcons";
 
 interface ManageCategoriesPopupProps {
   isOpen: boolean;
@@ -243,22 +243,29 @@ export function ManageCategoriesPopup({
 
                     {/* Popover Scelta Emoji */}
                     {isPickingIcon && (
-                      <div className="absolute top-10 left-0 z-50 p-2.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl shadow-xl w-64 max-h-52 overflow-y-auto">
-                        <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-1.5 px-1">
+                      <div className="absolute top-10 left-0 z-50 p-2.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl shadow-xl w-72 max-h-60 overflow-y-auto">
+                        <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-2 px-1">
                           Scegli icona per {cat}:
                         </div>
-                        <div className="grid grid-cols-6 gap-1">
-                          {POPULAR_FOOD_EMOJIS.map((emoji) => (
-                            <button
-                              key={emoji}
-                              type="button"
-                              onClick={() => handleSelectIcon(cat, emoji)}
-                              className="w-8 h-8 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center text-base transition-transform active:scale-90"
-                            >
-                              {emoji}
-                            </button>
-                          ))}
-                        </div>
+                        {ITEM_EMOJI_GROUPS.map((group) => (
+                          <div key={group.id} className="mb-2.5 last:mb-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-1 mb-1">
+                              {group.title}
+                            </div>
+                            <div className="grid grid-cols-6 gap-1">
+                              {group.emojis.map((emoji) => (
+                                <button
+                                  key={`${group.id}-${emoji}`}
+                                  type="button"
+                                  onClick={() => handleSelectIcon(cat, emoji)}
+                                  className="w-8 h-8 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center text-base transition-transform active:scale-90"
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
                         {categoryIcons[cat] && (
                           <button
                             type="button"

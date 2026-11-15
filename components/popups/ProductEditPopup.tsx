@@ -6,7 +6,7 @@ import type { Product } from "@/types/firestore/productType";
 import { updateProduct, deleteProduct, freezeProduct, unfreezeProduct } from "@/lib/firestore/products";
 import { Timestamp } from "firebase/firestore";
 import { FreezeProductPopup } from "./FreezeProductPopup";
-import { getFoodIcon, POPULAR_FOOD_EMOJIS } from "@/lib/utils/foodIcons";
+import { getFoodIcon, ITEM_EMOJI_GROUPS } from "@/lib/utils/foodIcons";
 
 interface ProductEditPopupProps {
   isOpen: boolean;
@@ -236,25 +236,34 @@ function ProductEditPopupContent({
                     type="button"
                     onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                     className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-xl shrink-0 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors shadow-xs"
-                    title="Seleziona icona/emoji per questo alimento"
+                    title="Seleziona icona/emoji per questo prodotto"
                   >
                     {icon || getFoodIcon(name, category)}
                   </button>
 
                   {showEmojiPicker && (
-                    <div className="absolute top-12 left-0 z-50 p-2 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl shadow-xl w-64 max-h-48 overflow-y-auto grid grid-cols-6 gap-1">
-                      {POPULAR_FOOD_EMOJIS.map((emoji) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          onClick={() => {
-                            setIcon(emoji);
-                            setShowEmojiPicker(false);
-                          }}
-                          className="w-9 h-9 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center text-lg transition-transform active:scale-90"
-                        >
-                          {emoji}
-                        </button>
+                    <div className="absolute top-12 left-0 z-50 p-2.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl shadow-xl w-72 max-h-60 overflow-y-auto">
+                      {ITEM_EMOJI_GROUPS.map((group) => (
+                        <div key={group.id} className="mb-2.5 last:mb-1">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-1 mb-1">
+                            {group.title}
+                          </div>
+                          <div className="grid grid-cols-6 gap-1">
+                            {group.emojis.map((emoji) => (
+                              <button
+                                key={`${group.id}-${emoji}`}
+                                type="button"
+                                onClick={() => {
+                                  setIcon(emoji);
+                                  setShowEmojiPicker(false);
+                                }}
+                                className="w-9 h-9 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center text-lg transition-transform active:scale-90"
+                              >
+                                {emoji}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       ))}
                       <button
                         type="button"
@@ -262,7 +271,7 @@ function ProductEditPopupContent({
                           setIcon("");
                           setShowEmojiPicker(false);
                         }}
-                        className="col-span-6 mt-1 py-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 text-center border-t border-zinc-100 dark:border-zinc-800"
+                        className="w-full mt-2 py-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 text-center border-t border-zinc-100 dark:border-zinc-800 pt-1.5 cursor-pointer"
                       >
                         Ripristina automatica
                       </button>

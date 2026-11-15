@@ -1,7 +1,69 @@
 /**
- * Utility per la gestione semantica delle icone/emoji alimentari in PantryAI.
- * Include mapping lessicale italiano/inglese, fallback per categoria e lista di emoji popolari per il picker.
+ * Utility per la gestione semantica delle icone/emoji per alimenti e prodotti per la casa in PantryAI.
+ * Include mapping lessicale italiano/inglese per alimenti, prodotti per la pulizia, igiene,
+ * cura della persona, articoli di consumo cucina, animali e piccola manutenzione.
  */
+
+export interface ItemEmojiGroup {
+  id: string;
+  title: string;
+  emojis: string[];
+}
+
+export const ITEM_EMOJI_GROUPS: ItemEmojiGroup[] = [
+  {
+    id: "food",
+    title: "Alimenti & Bevande",
+    emojis: [
+      "🥛", "🧀", "🥚", "🧈", "🥣",
+      "🍎", "🍌", "🍊", "🍋", "🍓", "🍇", "🥑",
+      "🍅", "🥔", "🧅", "🥕", "🥗", "🥒", "🍄", "🥦",
+      "🍞", "🥐", "🍕", "🍝", "🍚",
+      "🥩", "🍗", "🥓", "🌭", "🍔",
+      "🐟", "🦐", "🫘",
+      "🍪", "🍫", "🍰", "🍨", "🍯",
+      "☕", "🍵", "🧃", "💧", "🍺", "🍷", "🫒", "🥫", "❄️"
+    ]
+  },
+  {
+    id: "cleaning",
+    title: "Pulizia & Bucato",
+    emojis: [
+      "🧹", "🧼", "🧽", "🧺", "🫧", "🪣", "🧴", "🗑️", "🧤", "🪠", "🪟"
+    ]
+  },
+  {
+    id: "personal_care",
+    title: "Igiene & Cura Persona",
+    emojis: [
+      "🧴", "🧼", "🪥", "🪒", "🧻", "🛁", "🩹", "💊", "💄", "💅", "🪮", "🌸"
+    ]
+  },
+  {
+    id: "kitchen_consumables",
+    title: "Cucina & Consumo",
+    emojis: [
+      "🧻", "🥡", "🍴", "🍽️", "🧊", "🧂", "🍳", "🥢", "🍶"
+    ]
+  },
+  {
+    id: "home_maintenance",
+    title: "Casa & Piccola Manutenzione",
+    emojis: [
+      "💡", "🔋", "🕯️", "🔌", "🪛", "🔨", "🔧", "✂️", "📦", "🪴", "💐", "🔑", "🔥"
+    ]
+  },
+  {
+    id: "pets",
+    title: "Animali Domestici",
+    emojis: [
+      "🐾", "🐶", "🐱", "🦴", "🐕", "🐈", "🦜", "🐰", "🐟", "🐹"
+    ]
+  }
+];
+
+export const POPULAR_FOOD_EMOJIS: string[] = ITEM_EMOJI_GROUPS.flatMap((group) => group.emojis);
+export const POPULAR_ITEM_EMOJIS: string[] = POPULAR_FOOD_EMOJIS;
 
 export const FOOD_EMOJI_KEYWORDS: Record<string, string> = {
   // Latticini & Uova
@@ -244,9 +306,186 @@ export const FOOD_EMOJI_KEYWORDS: Record<string, string> = {
   vino: "🍷",
   spumante: "🍾",
   prosecco: "🍾",
+
+  // --- COSE PER LA CASA ---
+
+  // Pulizia, Detersivi & Bucato
+  detersivo: "🫧",
+  detersivi: "🫧",
+  ammorbidente: "🧴",
+  candeggina: "🧴",
+  sgrassatore: "🫧",
+  anticalcare: "🫧",
+  lavastoviglie: "🫧",
+  brillantante: "🫧",
+  bucato: "🧺",
+  lavatrice: "🧺",
+  igienizzante: "🧴",
+  disinfettante: "🧴",
+  "candeggina delicata": "🧴",
+  alcol: "🧴",
+  alcool: "🧴",
+  spugna: "🧽",
+  spugne: "🧽",
+  spugnetta: "🧽",
+  spugnette: "🧽",
+  panno: "🧽",
+  panni: "🧽",
+  microfibra: "🧽",
+  scopa: "🧹",
+  scope: "🧹",
+  paletta: "🧹",
+  mocio: "🧹",
+  spazzolone: "🧹",
+  secchio: "🪣",
+  guanti: "🧤",
+  sacchetto: "🗑️",
+  sacchetti: "🗑️",
+  spazzatura: "🗑️",
+  immondizia: "🗑️",
+  pattumiera: "🗑️",
+  umido: "🗑️",
+  differenziata: "🗑️",
+  sacchi: "🗑️",
+  aspirapolvere: "🧹",
+  deumidificatore: "🫧",
+  profumatore: "🌸",
+  "deodorante ambienti": "🌸",
+  vetri: "🪟",
+  vetril: "🪟",
+
+  // Igiene & Cura Persona
+  bagnoschiuma: "🧴",
+  docciaschiuma: "🧴",
+  sapone: "🧼",
+  saponetta: "🧼",
+  shampoo: "🧴",
+  balsamo: "🧴",
+  crema: "🧴",
+  lozione: "🧴",
+  idratante: "🧴",
+  dentifricio: "🪥",
+  spazzolino: "🪥",
+  spazzolini: "🪥",
+  collutorio: "🧴",
+  "filo interdentale": "🪥",
+  "carta igienica": "🧻",
+  cartaigenica: "🧻",
+  fazzoletti: "🧻",
+  fazzoletto: "🧻",
+  scottex: "🧻",
+  asciugatutto: "🧻",
+  rotolone: "🧻",
+  assorbenti: "🌸",
+  assorbente: "🌸",
+  tampax: "🌸",
+  proteggislip: "🌸",
+  salviette: "🧻",
+  salviettine: "🧻",
+  dischetti: "🫧",
+  cotone: "🫧",
+  struccante: "🧴",
+  rasoio: "🪒",
+  rasoi: "🪒",
+  lametta: "🪒",
+  lamette: "🪒",
+  "schiuma da barba": "🪒",
+  dopobarba: "🧴",
+  deodorante: "🧴",
+  profumo: "🧴",
+  cerotti: "🩹",
+  cerotto: "🩹",
+  garza: "🩹",
+  medicinale: "💊",
+  medicinali: "💊",
+  farmaco: "💊",
+  farmaci: "💊",
+  tachipirina: "💊",
+  aspirina: "💊",
+  antidolorifico: "💊",
+  pettine: "🪮",
+  spazzola: "🪮",
+  smalto: "💅",
+  solvente: "💅",
+  acetone: "💅",
+  trucco: "💄",
+  rossetto: "💄",
+  mascara: "💄",
+
+  // Cucina & Articoli di Consumo
+  pellicola: "🧻",
+  alluminio: "🧻",
+  stagnola: "🧻",
+  "carta forno": "🧻",
+  cartaforno: "🧻",
+  cannucce: "🥤",
+  cannuccia: "🥤",
+  stuzzicadenti: "🥢",
+  tovaglioli: "🧻",
+  tovagliolo: "🧻",
+  "piatti plastica": "🍽️",
+  "piatti monouso": "🍽️",
+  "bicchieri plastica": "🥤",
+  "posate plastica": "🍴",
+  "sacchetti gelo": "❄️",
+  "sacchetti freezer": "❄️",
+
+  // Casa, Manutenzione & Fai-da-te
+  lampadina: "💡",
+  lampadine: "💡",
+  lampada: "💡",
+  pila: "🔋",
+  pile: "🔋",
+  batteria: "🔋",
+  batterie: "🔋",
+  stilo: "🔋",
+  ministilo: "🔋",
+  candela: "🕯️",
+  candele: "🕯️",
+  fiammiferi: "🔥",
+  fiammifero: "🔥",
+  accendino: "🔥",
+  colla: "📦",
+  attack: "📦",
+  nastro: "📦",
+  adesivo: "📦",
+  forbici: "✂️",
+  forbicine: "✂️",
+  cacciavite: "🪛",
+  martello: "🔨",
+  chiave: "🔑",
+  chiavi: "🔑",
+  lucchetto: "🔑",
+  pianta: "🪴",
+  piante: "🪴",
+  terriccio: "🪴",
+  concime: "🪴",
+  fiori: "💐",
+
+  // Animali Domestici
+  croccantini: "🐾",
+  crocchette: "🐾",
+  crocche: "🐾",
+  lettiera: "🐾",
+  sabbietta: "🐾",
+  "cibo cane": "🐾",
+  "cibo gatto": "🐾",
+  scatoletta: "🐾",
+  scatolette: "🐾",
+  cane: "🐾",
+  gatto: "🐾",
+  cucciolo: "🐾",
+  guinzaglio: "🐾",
+  collare: "🐾",
+  ciotola: "🐾",
+  osso: "🦴",
+  ossi: "🦴",
+  "snack cane": "🦴",
+  "snack gatto": "🦴",
 };
 
 export const CATEGORY_FALLBACK_EMOJIS: Record<string, string> = {
+  // Alimenti
   "Frutta e Verdura": "🥦",
   "Frutta": "🍎",
   "Verdura": "🥬",
@@ -266,24 +505,37 @@ export const CATEGORY_FALLBACK_EMOJIS: Record<string, string> = {
   "Spezie": "🧂",
   "Pane e Sostituti": "🍞",
   "Legumi": "🫘",
+
+  // Casa, Pulizia & Manutenzione
+  "Pulizia": "🧹",
+  "Pulizia e Casa": "🧹",
+  "Pulizia Casa": "🧹",
+  "Detersivi": "🫧",
+  "Bucato": "🧺",
+  "Igiene": "🧴",
+  "Igiene e Bellezza": "🧴",
+  "Igiene e Cura Persona": "🧴",
+  "Cura della Persona": "🧴",
+  "Cura Persona": "🧴",
+  "Bagno": "🧼",
+  "Casa": "🏠",
+  "Cucina & Consumo": "🧻",
+  "Materiali Consumo": "🧻",
+  "Articoli Consumo": "🧻",
+  "Animali": "🐾",
+  "Animali Domestici": "🐾",
+  "Pet Care": "🐾",
+  "Manutenzione": "💡",
+  "Piccola Manutenzione": "💡",
+  "Fai da Te": "🔧",
+  "Altro": "🍽️",
 };
 
-export const POPULAR_FOOD_EMOJIS: string[] = [
-  "🥛", "🧀", "🥚", "🧈", "🥣",
-  "🍎", "🍌", "🍊", "🍋", "🍓", "🍇", "🥑",
-  "🍅", "🥔", "🧅", "🥕", "🥗", "🥒", "🍄", "🥦",
-  "🍞", "🥐", "🍕", "🍝", "🍚",
-  "🥩", "🍗", "🥓", "🌭", "🍔",
-  "🐟", "🦐", "🫘",
-  "🍪", "🍫", "🍰", "🍨", "🍯",
-  "☕", "🍵", "🧃", "💧", "🍺", "🍷", "🫒", "🥫", "❄️"
-];
-
 /**
- * Risolve l'emoji o icona migliore per un prodotto alimentare.
+ * Risolve l'emoji o icona migliore per un prodotto (alimentare o per la casa).
  * Ordine di priorità:
  * 1. Icona personalizzata esplicita (se presente su Firestore)
- * 2. Corrispondenza semantica con il nome dell'alimento
+ * 2. Corrispondenza semantica con il nome del prodotto
  * 3. Fallback per categoria di appartenenza
  * 4. Fallback generico standard '🍽️'
  */
@@ -312,7 +564,7 @@ export function getFoodIcon(
       }
     }
 
-    // 2. Cerca corrispondenza parziale (es. "mozzarelle" -> "mozzarella", "spaghettini" -> "spaghetti")
+    // 2. Cerca corrispondenza parziale (es. "mozzarelle" -> "mozzarella", "candeggine" -> "candeggina")
     for (const [kw, emoji] of Object.entries(FOOD_EMOJI_KEYWORDS)) {
       if (cleanName.includes(kw)) {
         return emoji;
@@ -333,6 +585,8 @@ export function getFoodIcon(
     }
   }
 
-  // 4. Default
+  // 4. Default generale
   return "🍽️";
 }
+
+export const getItemIcon = getFoodIcon;

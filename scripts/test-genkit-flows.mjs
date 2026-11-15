@@ -15,6 +15,7 @@ import {
   singleMealSuggestionFlow,
   pantryCopilotFlow,
   extractStructuredRecipeFlow,
+  detectMemoryPrinciplesFlow,
   GENKIT_FLOWS_MANIFEST,
   extractJsonFromResponse,
 } from "../lib/genkit/flows.ts";
@@ -52,7 +53,7 @@ async function runAsyncTest(name, fn) {
 }
 
 // 1. Verifica Registrazione Flussi Genkit
-runTest("1. Tutti i 9 flussi sono definiti e registrati in Genkit", () => {
+runTest("1. Tutti i 10 flussi sono definiti e registrati in Genkit", () => {
   const flows = [
     recipeExpirationFlow,
     recipeFromIngredientsFlow,
@@ -63,9 +64,10 @@ runTest("1. Tutti i 9 flussi sono definiti e registrati in Genkit", () => {
     singleMealSuggestionFlow,
     pantryCopilotFlow,
     extractStructuredRecipeFlow,
+    detectMemoryPrinciplesFlow,
   ];
 
-  assert.equal(flows.length, 9, "Devono essere presenti esattamente 9 flussi");
+  assert.equal(flows.length, 10, "Devono essere presenti esattamente 10 flussi");
   for (const f of flows) {
     assert.equal(typeof f, "function", "Ogni flusso deve essere una funzione eseguibile");
   }
@@ -73,7 +75,7 @@ runTest("1. Tutti i 9 flussi sono definiti e registrati in Genkit", () => {
 
 // 2. Verifica Manifest Flussi
 runTest("2. Manifest GENKIT_FLOWS_MANIFEST contiene tutti i metadati", () => {
-  assert.equal(GENKIT_FLOWS_MANIFEST.length, 9);
+  assert.equal(GENKIT_FLOWS_MANIFEST.length, 10);
   for (const m of GENKIT_FLOWS_MANIFEST) {
     assert.ok(m.id, "ID mancante");
     assert.ok(m.name, "Nome mancante");
@@ -151,6 +153,10 @@ await runAsyncTest("4. Edge cases su input vuoti su tutti i flussi (Gestione con
   const copilotRes = await pantryCopilotFlow({ message: "   " });
   assert.equal(copilotRes.success, true);
   assert.ok(copilotRes.reply.length > 0);
+
+  // 4.9 detectMemoryPrinciplesFlow con input vuoto o breve
+  const memRes = await detectMemoryPrinciplesFlow({ userMessage: "   " });
+  assert.deepEqual(memRes, { facts: [] }, "Deve gestire messaggio vuoto senza chiamare il modello");
 });
 
 // 5. Difesa SSRF e DoS su voiceDictationParserFlow
