@@ -94,12 +94,12 @@ export async function getUserPantries(userId: string): Promise<Pantry[]> {
   const pantryIds = userSnap.data().userProfilePantryIds || [];
   if (pantryIds.length === 0) return []; //Se l'utente non ha dispense, restituisce array vuoto
 
+  // Recupero i dettagli di ciascuna dispensa in parallelo
+  const pantrySnaps = await Promise.all(
+    pantryIds.map((pId: string) => getDoc(doc(db, "pantries", pId)))
+  );
   const pantries: Pantry[] = [];
-
-  // Recupero i dettagli di ciascuna dispensa
-  for (const pId of pantryIds) {
-    const pantryRef = doc(db, "pantries", pId);
-    const pantrySnap = await getDoc(pantryRef);
+  for (const pantrySnap of pantrySnaps) {
     if (pantrySnap.exists()) {
       pantries.push({ ...pantrySnap.data(), pantryId: pantrySnap.id } as Pantry);
     }
@@ -293,11 +293,47 @@ export async function deletePantry(pantryId: string) {
 }
 import { Product } from "@/types/firestore/productType";
 
-function toValidDate(val: unknown): Date | null {
+export function toValidDate(val: unknown): Date | null {
   if (!val) return null;
-  if (val instanceof Date) return val;
-  if (typeof val === "object" && "toDate" in val && typeof (val as { toDate: () => unknown }).toDate === "function") {
-    return (val as Timestamp).toDate();
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? null : val;
+  }
+  if (typeof val === "object") {
+    const obj = val as {
+      toDate?: () => unknown;
+      toMillis?: () => unknown;
+      seconds?: unknown;
+      nanoseconds?: unknown;
+      _seconds?: unknown;
+      _nanoseconds?: unknown;
+    };
+    if (typeof obj.toDate === "function") {
+      const d = obj.toDate();
+      return d instanceof Date && !isNaN(d.getTime()) ? d : null;
+    }
+    if (typeof obj.toMillis === "function") {
+      const ms = obj.toMillis();
+      if (typeof ms === "number" && Number.isFinite(ms)) {
+        const d = new Date(ms);
+        return isNaN(d.getTime()) ? null : d;
+      }
+    }
+    const rawSeconds =
+      typeof obj.seconds === "number"
+        ? obj.seconds
+        : typeof obj._seconds === "number"
+        ? obj._seconds
+        : null;
+    if (rawSeconds !== null && Number.isFinite(rawSeconds)) {
+      const rawNanos =
+        typeof obj.nanoseconds === "number"
+          ? obj.nanoseconds
+          : typeof obj._nanoseconds === "number"
+          ? obj._nanoseconds
+          : 0;
+      const d = new Date(rawSeconds * 1000 + Math.floor(rawNanos / 1_000_000));
+      return isNaN(d.getTime()) ? null : d;
+    }
   }
   if (typeof val === "string" || typeof val === "number") {
     const d = new Date(val);
@@ -307,6 +343,11 @@ function toValidDate(val: unknown): Date | null {
 }
 
 export function getEffectiveExpiryDate(product: Product): Date | null {
+  // Un prodotto terminato (quantità 0) non ha mai una scadenza attiva
+  if ((product.productQuantity ?? 0) <= 0) {
+    return null;
+  }
+
   // Se l'alimento è congelato, la scadenza effettiva è determinata dalla conservazione nel freezer
   if (product.isFrozen) {
     const frozenExpiry = toValidDate(product.productFrozenExpiryAt);

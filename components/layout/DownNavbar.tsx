@@ -11,14 +11,12 @@ import {
   Settings,
   CalendarDays,
 } from "lucide-react";
-import { auth, db } from "@/lib/firebase";
-import { doc, getDoc } from "firebase/firestore";
 import {
   ALL_APP_SCREENS,
   DEFAULT_NAV_TABS,
   type AppNavScreen,
 } from "@/lib/firestore/userProfile";
-import type { UserProfile } from "@/types/firestore/userProfileType";
+import { usePantryData } from "@/context/PantryDataContext";
 
 const ICON_MAP = {
   Refrigerator,
@@ -31,7 +29,9 @@ const ICON_MAP = {
 
 export function DownNavbar() {
   const pathname = usePathname();
-  const [activeTabIds, setActiveTabIds] = useState<string[]>(() => {
+  const { userProfile, shoppingListItems } = usePantryData();
+  const [overrideTabIds, setOverrideTabIds] = useState<string[] | null>(null);
+  const [cachedTabIds] = useState<string[]>(() => {
     if (typeof window !== "undefined") {
       try {
         const local = localStorage.getItem("user_nav_tabs");
@@ -46,12 +46,12 @@ export function DownNavbar() {
     return DEFAULT_NAV_TABS;
   });
 
-  // Ascolta aggiornamenti locali in tempo reale
+  // Ascolta aggiornamenti locali in tempo reale dalla schermata Profilo
   useEffect(() => {
     const handleTabsUpdated = (e: Event) => {
       const custom = e as CustomEvent<{ tabs: string[] }>;
       if (custom.detail?.tabs && Array.isArray(custom.detail.tabs)) {
-        setActiveTabIds(custom.detail.tabs);
+        setOverrideTabIds(custom.detail.tabs);
       }
     };
 
@@ -61,27 +61,15 @@ export function DownNavbar() {
     };
   }, []);
 
-  // Carica le preferenze dell'utente loggato da Firestore
-  useEffect(() => {
-    const unsubscribe = auth.onAuthStateChanged(async (user) => {
-      if (user) {
-        try {
-          const userDoc = await getDoc(doc(db, "users", user.uid));
-          if (userDoc.exists()) {
-            const data = userDoc.data() as UserProfile;
-            if (data.userProfileNavTabs && Array.isArray(data.userProfileNavTabs) && data.userProfileNavTabs.length > 0) {
-              setActiveTabIds(data.userProfileNavTabs);
-              localStorage.setItem("user_nav_tabs", JSON.stringify(data.userProfileNavTabs));
-            }
-          }
-        } catch (err) {
-          console.warn("[DownNavbar] Avviso recupero preferenze navbar:", err);
-        }
-      }
-    });
+  const activeTabIds =
+    overrideTabIds ??
+    (userProfile?.userProfileNavTabs && userProfile.userProfileNavTabs.length > 0
+      ? userProfile.userProfileNavTabs
+      : cachedTabIds);
 
-    return () => unsubscribe();
-  }, []);
+  const pendingShoppingCount = shoppingListItems.filter(
+    (item) => item.listItemStatus !== "purchased"
+  ).length;
 
   // Costruisce la lista di schede ordinate
   const navItems = activeTabIds
@@ -89,34 +77,49 @@ export function DownNavbar() {
     .filter(Boolean) as AppNavScreen[];
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-xl border-t border-zinc-200 dark:border-zinc-800 pb-[env(safe-area-inset-bottom,0px)] transition-all">
-      <div className="flex items-center justify-around h-16 px-1 sm:px-2 max-w-lg mx-auto">
+    <nav
+      aria-label="Navigazione principale"
+      className="fixed bottom-0 left-0 right-0 z-50 bg-white/85 dark:bg-zinc-900/85 backdrop-blur-xl border-t border-zinc-200/80 dark:border-zinc-800/80 pb-[env(safe-area-inset-bottom,0px)]"
+    >
+      <div className="flex items-center justify-around h-16 px-1.5 max-w-lg mx-auto">
         {navItems.map((item) => {
           const isActive =
             pathname === item.href ||
             pathname.startsWith(`${item.href}/`);
           const Icon = ICON_MAP[item.iconName];
+          const showBadge = item.id === "spesa" && pendingShoppingCount > 0;
 
           return (
             <Link
               key={item.id}
               href={item.href}
-              className={`flex flex-col items-center justify-center flex-1 h-full space-y-1 transition-all duration-200 min-w-0 ${
+              prefetch={true}
+              aria-current={isActive ? "page" : undefined}
+              className={`flex flex-col items-center justify-center flex-1 h-full gap-0.5 min-w-0 touch-manipulation select-none active:scale-95 transition-transform ${
                 isActive
-                  ? "text-emerald-600 dark:text-emerald-400 font-bold"
-                  : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                  ? "text-emerald-600 dark:text-emerald-400 font-semibold"
+                  : "text-zinc-500 dark:text-zinc-400"
               }`}
             >
-              <div className="relative">
+              <div
+                className={`relative flex items-center justify-center px-3 py-1 rounded-full transition-colors ${
+                  isActive ? "bg-emerald-500/12 dark:bg-emerald-400/15" : ""
+                }`}
+              >
                 <Icon
-                  className={`w-5 h-5 transition-all duration-200 ${
-                    isActive ? "stroke-[2.5px] scale-110" : "stroke-[2px] scale-100"
+                  className={`w-5 h-5 ${
+                    isActive ? "stroke-[2.4px]" : "stroke-[1.9px]"
                   }`}
                 />
+                {showBadge && (
+                  <span className="absolute -top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center leading-none">
+                    {pendingShoppingCount > 99 ? "99+" : pendingShoppingCount}
+                  </span>
+                )}
               </div>
               <span
-                className={`text-[10px] truncate w-full text-center transition-all duration-200 ${
-                  isActive ? "opacity-100 font-bold" : "opacity-80 font-medium"
+                className={`text-[10px] truncate w-full text-center leading-tight ${
+                  isActive ? "opacity-100 font-semibold" : "opacity-85 font-medium"
                 }`}
               >
                 {item.name}

@@ -1,158 +1,103 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import { auth, db } from "@/lib/firebase";
-import { doc, getDoc } from "firebase/firestore";
-import { getProductsByPantry } from "@/lib/firestore/products";
 import {
-  getShoppingListItemsByPantry,
   deleteCompletedShoppingListItems,
   clearAllShoppingListItems,
 } from "@/lib/firestore/shoppingList";
 import { type Product } from "@/types/firestore/productType";
-import { type ShoppingListItem as ShoppingListItemType } from "@/types/firestore/shoppingListItemType";
-import { DEFAULT_PANTRY_CATEGORIES } from "@/types/firestore/pantryType";
+import { usePantryData } from "@/context/PantryDataContext";
 import { ShoppingListTopBar } from "@/components/layout/ShoppingListTopBar";
 import { ProductAddPopup } from "@/components/popups/ProductAddPopup";
 import { ShoppingListItem } from "@/components/items/ShoppingListItem";
 import { ShoppingListItemSkeleton } from "@/components/skeletons/ShoppingListItemSkeleton";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { AddToShoppingListDesktopModal } from "@/components/popups/AddToShoppingListDesktopModal";
+import { Search, Plus, Camera, Trash2 } from "lucide-react";
+import { CATEGORY_FALLBACK_EMOJIS } from "@/lib/utils/foodIcons";
 
 const BarcodeScannerPopup = dynamic(
   () => import("@/components/popups/BarcodeScannerPopup").then((mod) => mod.BarcodeScannerPopup),
   { ssr: false }
 );
-import { Search, Plus, Camera, Trash2 } from "lucide-react";
-import { saveCachedProducts, getCachedProducts, saveCachedShoppingItems, getCachedShoppingItems } from "@/lib/offline/indexedDb";
-import { CATEGORY_FALLBACK_EMOJIS } from "@/lib/utils/foodIcons";
 
 export default function ListaSpesaPage() {
-  const [loading, setLoading] = useState(true);
-  const [pantryName, setPantryName] = useState("");
-  const [products, setProducts] = useState<Product[]>([]);
-  const [listItems, setListItems] = useState<ShoppingListItemType[]>([]);
+  const {
+    currentPantryId,
+    pantryName,
+    pantryCategories,
+    products,
+    shoppingListItems: listItems,
+    isLoadingShoppingList,
+    removeShoppingItemLocally,
+  } = usePantryData();
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("");
-  const [currentPantryId, setCurrentPantryId] = useState<string>("");
   const [isAddPopUpOpen, setAddPopUpOpen] = useState(false);
   const [isDesktopAddModalOpen, setIsDesktopAddModalOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [scannedProductName, setScannedProductName] = useState("");
   const [scannedCarbonFootprint, setScannedCarbonFootprint] = useState<number | null>(null);
-  const [pantryCategories, setPantryCategories] = useState<string[]>([]);
+  const [statusAnnouncement, setStatusAnnouncement] = useState("");
 
-  const fetchData = React.useCallback(async () => {
-    if (!auth.currentUser) return;
-
-    try {
-      const userDoc = await getDoc(doc(db, "users", auth.currentUser.uid));
-      const userData = userDoc.data();
-      const pantryIdToFetch = userData?.userProfileCurrentPantryId;
-
-      if (!pantryIdToFetch) {
-        setLoading(false);
-        return;
+  // Mappa O(1) per collegare ogni voce spesa al prodotto in dispensa
+  const productById = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) {
+      if (p.productId) {
+        map.set(p.productId, p);
       }
-
-      setCurrentPantryId(pantryIdToFetch);
-
-      //Recupero nome e categorie dispensa
-      const pantryDoc = await getDoc(doc(db, "pantries", pantryIdToFetch));
-      if (pantryDoc.exists()) {
-        const data = pantryDoc.data();
-        setPantryName(data.pantryName || "Dispensa unknown");
-        setPantryCategories(data.pantryCategories?.length ? data.pantryCategories : DEFAULT_PANTRY_CATEGORIES);
-      }
-
-      // Caricamento prodotti e lista spesa in parallelo con supporto offline-first
-      try {
-        const [fetchedProducts, fetchedListItems] = await Promise.all([
-          getProductsByPantry(pantryIdToFetch),
-          getShoppingListItemsByPantry(pantryIdToFetch)
-        ]);
-
-        setProducts(fetchedProducts);
-        setListItems(fetchedListItems);
-
-        await Promise.all([
-          saveCachedProducts(pantryIdToFetch, fetchedProducts),
-          saveCachedShoppingItems(pantryIdToFetch, fetchedListItems),
-        ]);
-      } catch (loadErr) {
-        console.warn("[PantryAI] Errore rete caricamento spesa, recupero da cache offline IndexedDB...", loadErr);
-        const [cachedProducts, cachedItems] = await Promise.all([
-          getCachedProducts(pantryIdToFetch),
-          getCachedShoppingItems(pantryIdToFetch),
-        ]);
-        if (cachedProducts && cachedProducts.length > 0) setProducts(cachedProducts);
-        if (cachedItems && cachedItems.length > 0) setListItems(cachedItems);
-      }
-    } catch (error) {
-      console.error("Errore caricamento lista della spesa:", error);
-    } finally {
-      setLoading(false);
     }
-  }, []);
+    return map;
+  }, [products]);
 
-  useEffect(() => {
-    let mounted = true;
-
-    const init = async () => {
-      if (mounted) {
-        await fetchData();
-      }
-    };
-
-    init();
-
-    const handleUpdate = () => {
-      fetchData();
-    };
-    window.addEventListener("shopping-list-updated", handleUpdate);
-
-    return () => {
-      mounted = false;
-      window.removeEventListener("shopping-list-updated", handleUpdate);
-    };
-  }, [fetchData]);
-
-  const itemsWithProduct = listItems.map(item => {
-    return {
+  const itemsWithProduct = useMemo(() => {
+    return listItems.map((item) => ({
       item,
-      product: products.find(p => p.productId === item.listItemProductId)
-    };
-  });
+      product: item.listItemProductId ? productById.get(item.listItemProductId) : undefined,
+    }));
+  }, [listItems, productById]);
 
   // Estrazione categorie dai prodotti che sono nella lista
-  const categories = React.useMemo(() => {
+  const categories = useMemo(() => {
     const cates = itemsWithProduct
-      .map(x => x.product?.productCategory)
+      .map((x) => x.product?.productCategory)
       .filter(Boolean) as string[];
     return Array.from(new Set(cates)).sort();
   }, [itemsWithProduct]);
 
   // Ricerca e filtro
-  const filteredItems = itemsWithProduct.filter(x => {
-    const matchesSearch = x.item.listItemName.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = selectedCategory === "" || x.product?.productCategory === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+  const filteredItems = useMemo(() => {
+    const qLower = searchQuery.toLowerCase();
+    return itemsWithProduct.filter((x) => {
+      const matchesSearch = x.item.listItemName.toLowerCase().includes(qLower);
+      const matchesCategory =
+        selectedCategory === "" || x.product?.productCategory === selectedCategory;
+      return matchesSearch && matchesCategory;
+    });
+  }, [itemsWithProduct, searchQuery, selectedCategory]);
 
-  // Gli elementi mantengono la loro posizione originale: gli articoli spuntati non si spostano né saltano via
-  const sortedItems = filteredItems;
-
-  const hasPurchasedItems = listItems.some(item => item.listItemStatus === "purchased");
+  const hasPurchasedItems = useMemo(
+    () => listItems.some((item) => item.listItemStatus === "purchased"),
+    [listItems]
+  );
 
   const handleDeleteCompleted = async () => {
     if (!currentPantryId) return;
-    const purchasedCount = listItems.filter(i => i.listItemStatus === "purchased").length;
-    if (purchasedCount === 0) return;
-    if (!window.confirm(`Vuoi rimuovere i ${purchasedCount} articoli acquistati dalla lista della spesa?`)) return;
+    const purchasedItems = listItems.filter((i) => i.listItemStatus === "purchased");
+    if (purchasedItems.length === 0) return;
+    if (
+      !window.confirm(
+        `Vuoi rimuovere i ${purchasedItems.length} articoli acquistati dalla lista della spesa?`
+      )
+    )
+      return;
+
+    purchasedItems.forEach((it) => removeShoppingItemLocally(it.listItemId));
     try {
       await deleteCompletedShoppingListItems(currentPantryId);
-      await fetchData();
     } catch (err) {
       console.error("Errore eliminazione articoli acquistati:", err);
     }
@@ -160,20 +105,26 @@ export default function ListaSpesaPage() {
 
   const handleClearAll = async () => {
     if (!currentPantryId || listItems.length === 0) return;
-    if (!window.confirm("Attenzione: vuoi davvero eliminare TUTTI gli articoli dalla lista della spesa?")) return;
+    if (
+      !window.confirm(
+        "Attenzione: vuoi davvero eliminare TUTTI gli articoli dalla lista della spesa?"
+      )
+    )
+      return;
+
+    listItems.forEach((it) => removeShoppingItemLocally(it.listItemId));
     try {
       await clearAllShoppingListItems(currentPantryId);
-      await fetchData();
     } catch (err) {
       console.error("Errore svuotamento totale lista della spesa:", err);
     }
   };
 
-  if (loading) {
+  if (isLoadingShoppingList && listItems.length === 0) {
     return (
       <div className="flex flex-col min-h-screen bg-zinc-50 dark:bg-zinc-950">
         <div className="md:hidden">
-          <ShoppingListTopBar pantryName="Caricamento..." />
+          <ShoppingListTopBar pantryName={pantryName || "Lista Spesa"} />
         </div>
         <main className="flex-1 p-3 sm:p-6 w-full max-w-5xl mx-auto flex flex-col gap-4">
           <div className="hidden md:flex items-center justify-between pb-2">
@@ -205,10 +156,15 @@ export default function ListaSpesaPage() {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 h-full max-h-screen overflow-hidden bg-zinc-50 dark:bg-zinc-950">
+      {/* Regione accessibile per annunci di rimozione articoli */}
+      <p role="status" className="sr-only">
+        {statusAnnouncement}
+      </p>
+
       {/* Mobile TopBar (nascosta su desktop >= md) */}
       <div className="md:hidden shrink-0">
         <ShoppingListTopBar
-          pantryName={pantryName || "Caricamento..."}
+          pantryName={pantryName || "Lista Spesa"}
           onAddProduct={() => {
             setScannedProductName("");
             setScannedCarbonFootprint(null);
@@ -234,7 +190,6 @@ export default function ListaSpesaPage() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          {/* Opzioni eliminazione lista su Desktop */}
           {listItems.length > 0 && (
             <div className="flex items-center gap-1.5 border-r border-zinc-200 dark:border-zinc-700/60 pr-2.5">
               {hasPurchasedItems && (
@@ -258,8 +213,8 @@ export default function ListaSpesaPage() {
             </div>
           )}
 
-          {/* Tasto Primario Aggiungi alla Spesa su Desktop (Modalità Ibrida) */}
           <button
+            type="button"
             onClick={() => setIsDesktopAddModalOpen(true)}
             className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white text-sm font-semibold rounded-xl shadow-xs transition-all cursor-pointer"
           >
@@ -267,8 +222,8 @@ export default function ListaSpesaPage() {
             <span>Aggiungi alla Spesa</span>
           </button>
 
-          {/* Tasto Scansione Fotocamera */}
           <button
+            type="button"
             onClick={() => setIsScannerOpen(true)}
             title="Scansiona codice a barre o Smart Vision"
             className="p-2 text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors shadow-2xs cursor-pointer"
@@ -282,25 +237,28 @@ export default function ListaSpesaPage() {
       <div className="shrink-0 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50 dark:bg-zinc-950 px-3 sm:px-6 pt-3 pb-3 z-10">
         <div className="w-full max-w-5xl mx-auto flex flex-col gap-3">
           {/* Barra di ricerca */}
-          <div className="relative w-full">
+          <search className="relative w-full">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
               <Search className="h-5 w-5 text-zinc-400" />
             </div>
             <input
-              type="text"
+              type="search"
+              enterKeyHint="search"
+              aria-label="Cerca nella lista spesa"
               className="block w-full pl-10 pr-3 py-2.5 sm:py-3 border border-zinc-200 dark:border-zinc-800 rounded-2xl leading-5 bg-white dark:bg-zinc-900 placeholder-zinc-400 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm transition-colors shadow-2xs"
               placeholder="Cerca nella lista spesa..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
-          </div>
+          </search>
 
           {/* Filtro Categorie con Emoji */}
           {categories.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide -mx-3 px-3 sm:mx-0 sm:px-0">
               <button
+                type="button"
                 onClick={() => setSelectedCategory("")}
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors border cursor-pointer ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors border cursor-pointer touch-manipulation ${
                   selectedCategory === ""
                     ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
                     : "bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800"
@@ -312,9 +270,10 @@ export default function ListaSpesaPage() {
                 const emoji = CATEGORY_FALLBACK_EMOJIS[cat] || "🏷️";
                 return (
                   <button
+                    type="button"
                     key={cat}
                     onClick={() => setSelectedCategory(cat)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors border flex items-center gap-1.5 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors border flex items-center gap-1.5 cursor-pointer touch-manipulation ${
                       selectedCategory === cat
                         ? "bg-emerald-600 text-white border-emerald-600 shadow-xs font-semibold"
                         : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800"
@@ -331,26 +290,34 @@ export default function ListaSpesaPage() {
       </div>
 
       {/* Area Lista Elementi Spesa: L'UNICA AREA CHE SCORRE */}
-      <main className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 w-full max-w-5xl mx-auto flex flex-col gap-3.5">
-        {sortedItems.length === 0 ? (
-          <div className="text-center py-10">
-            <p className="text-zinc-500 dark:text-zinc-400">
-              {(searchQuery || selectedCategory)
-                ? "Nessun prodotto trovato per i filtri selezionati."
-                : "La tua lista della spesa è vuota."}
+      <main className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 pb-28 md:pb-6 w-full max-w-5xl mx-auto flex flex-col gap-3.5">
+        {filteredItems.length === 0 ? (
+          <div className="text-center py-12 bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800 rounded-3xl p-8 max-w-lg mx-auto shadow-2xs">
+            <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center mx-auto mb-3 text-2xl">
+              🛒
+            </div>
+            <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-200 mb-1">
+              {searchQuery || selectedCategory
+                ? "Nessun articolo trovato"
+                : "La tua lista della spesa è vuota"}
+            </p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {searchQuery || selectedCategory
+                ? "Prova a cambiare i filtri o la parola cercata."
+                : "Aggiungi prodotti con il pulsante + o direttamente dalla Dispensa."}
             </p>
           </div>
         ) : (
-          <div className="pb-24 flex flex-col gap-2.5">
-            {sortedItems.map(({ item, product }) => (
+          <ul role="list" className="pb-24 flex flex-col gap-2.5">
+            {filteredItems.map(({ item, product }) => (
               <ShoppingListItem
                 key={item.listItemId}
                 item={item}
                 product={product}
-                onItemUpdated={fetchData}
+                onAnnounce={setStatusAnnouncement}
               />
             ))}
-          </div>
+          </ul>
         )}
       </main>
 
@@ -358,7 +325,6 @@ export default function ListaSpesaPage() {
         isOpen={isAddPopUpOpen}
         onClose={() => setAddPopUpOpen(false)}
         pantryId={currentPantryId}
-        onProductAdded={fetchData}
         pantryCategories={pantryCategories}
         addToShoppingListByDefault={true}
         isShoppingListMode={true}
@@ -383,7 +349,7 @@ export default function ListaSpesaPage() {
         pantryProducts={products}
         currentShoppingList={listItems}
         pantryId={currentPantryId}
-        onProductAdded={fetchData}
+        onProductAdded={() => {}}
         onCreateNewProduct={(initialQuery) => {
           setScannedProductName(initialQuery || "");
           setScannedCarbonFootprint(null);

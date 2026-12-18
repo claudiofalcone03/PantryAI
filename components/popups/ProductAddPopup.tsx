@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import { X, Plus, Save, SkipForward, Sparkles, Snowflake } from "lucide-react";
 import { addProduct } from "@/lib/firestore/products";
 import { addProductToShoppingList } from "@/lib/firestore/shoppingList";
@@ -8,12 +8,14 @@ import { Timestamp } from "firebase/firestore";
 import type { Product } from "@/types/firestore/productType";
 import type { DetectedProductItem } from "@/lib/genkit/types";
 import { getFoodIcon, ITEM_EMOJI_GROUPS } from "@/lib/utils/foodIcons";
+import { ModalDialog } from "@/components/ui/ModalDialog";
+import { QuantityInput, OptionalNumericInput } from "@/components/ui/QuantityInput";
 
 interface ProductAddPopupProps {
   isOpen: boolean;
   onClose: () => void;
   pantryId: string;
-  onProductAdded: () => void;
+  onProductAdded?: () => void;
   pantryCategories?: string[];
   addToShoppingListByDefault?: boolean;
   isShoppingListMode?: boolean;
@@ -85,7 +87,7 @@ function ProductAddPopupContent({
 }: {
   pantryId: string;
   onClose: () => void;
-  onProductAdded: () => void;
+  onProductAdded?: () => void;
   pantryCategories: string[];
   addToShoppingListByDefault: boolean;
   isShoppingListMode: boolean;
@@ -98,6 +100,12 @@ function ProductAddPopupContent({
   productQueue?: DetectedProductItem[];
   onQueueFinished?: () => void;
 }) {
+  const titleId = useId();
+  const nameId = useId();
+  const categoryId = useId();
+  const expiryId = useId();
+  const shelfLifeId = useId();
+
   const isQueueMode = productQueue && productQueue.length > 0;
   const [queueIndex, setQueueIndex] = useState(0);
 
@@ -203,7 +211,7 @@ function ProductAddPopupContent({
         await addProductToShoppingList(productForList);
       }
 
-      onProductAdded();
+      onProductAdded?.();
       advanceQueueOrClose();
     } catch (error) {
       console.error("Errore salvataggio prodotto:", error);
@@ -216,15 +224,12 @@ function ProductAddPopupContent({
   const isLastQueueItem = !isQueueMode || queueIndex + 1 === productQueue.length;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div
-        className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl w-full max-w-md max-h-[90vh] flex flex-col p-6 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalDialog isOpen={true} onClose={onClose} labelledBy={titleId} maxWidthClass="sm:max-w-md">
+      <div className="flex flex-col max-h-[90dvh] p-5 sm:p-6 overflow-hidden">
         {/* Header con eventuale badge coda */}
         <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800 shrink-0">
           <div>
-            <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+            <h2 id={titleId} className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
               {isShoppingListMode ? "Aggiungi alla Lista" : "Nuovo Prodotto"}
             </h2>
             {isQueueMode && (
@@ -237,26 +242,28 @@ function ProductAddPopupContent({
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            aria-label="Chiudi"
+            className="p-2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Campi Form */}
-        <div className="space-y-4 pt-4 overflow-y-auto flex-1 overscroll-contain pr-1">
+        <div className="space-y-4 pt-4 overflow-y-auto flex-1 overscroll-contain">
           {/* Nome & Icona */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
-              Nome Prodotto & Icona *
+            <label htmlFor={nameId} className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
+              Nome Prodotto &amp; Icona *
             </label>
             <div className="flex items-center gap-2">
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-                  className="w-10.5 h-10.5 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-xl shrink-0 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors shadow-xs"
+                  className="w-11 h-11 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-xl shrink-0 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors shadow-xs cursor-pointer"
                   title="Scegli icona/emoji per questo prodotto"
                 >
                   {icon || getFoodIcon(name, category)}
@@ -301,25 +308,30 @@ function ProductAddPopupContent({
               </div>
 
               <input
+                id={nameId}
+                name="productName"
                 type="text"
+                autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Es. Latte Intero, Mele, Pasta..."
-                className="flex-1 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+                className="flex-1 h-11 px-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-base focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
           </div>
 
           {/* Categoria & Quantità */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className={`grid gap-3 ${isShoppingListMode ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"}`}>
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
+              <label htmlFor={categoryId} className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
                 Categoria
               </label>
               <select
+                id={categoryId}
+                name="productCategory"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+                className="w-full h-11 px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-base focus:outline-none focus:ring-2 focus:ring-emerald-500"
               >
                 <option value="">Seleziona...</option>
                 {pantryCategories.map((cat) => (
@@ -330,63 +342,65 @@ function ProductAddPopupContent({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1">
-                Quantità
-              </label>
-              <input
-                type="number"
-                min="1"
+            {!isShoppingListMode && (
+              <QuantityInput
+                label="Quantità"
                 value={quantity}
-                onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
-                className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
+                onChange={setQuantity}
+                min={1}
+                withStepper={true}
               />
-            </div>
+            )}
           </div>
 
           {/* Data di Scadenza */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                Data di Scadenza
-              </label>
-              {activeItem?.expiryDate && (
-                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
-                  Rilevata da etichetta OCR
-                </span>
-              )}
+          {!isShoppingListMode && (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor={expiryId} className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Data di Scadenza
+                </label>
+                {activeItem?.expiryDate && (
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
+                    Rilevata da etichetta OCR
+                  </span>
+                )}
+              </div>
+              <input
+                id={expiryId}
+                name="expiryDate"
+                type="date"
+                value={expiryDate}
+                onChange={(e) => setExpiryDate(e.target.value)}
+                className="w-full h-11 px-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-base focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
             </div>
-            <input
-              type="date"
-              value={expiryDate}
-              onChange={(e) => setExpiryDate(e.target.value)}
-              className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-            />
-          </div>
+          )}
 
           {/* Durata post-apertura / Shelf-life stima */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                Durata stimata (giorni)
-              </label>
-              {activeItem?.shelfLifeDays && !activeItem.expiryDate && (
-                <span className="text-[10px] text-blue-600 dark:text-blue-400 font-medium">
-                  Stima IA per prodotto fresco
-                </span>
-              )}
+          {!isShoppingListMode && (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor={shelfLifeId} className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Durata stimata (giorni)
+                </label>
+                {activeItem?.shelfLifeDays && !activeItem.expiryDate && (
+                  <span className="text-[10px] text-blue-600 dark:text-blue-400 font-medium">
+                    Stima IA per prodotto fresco
+                  </span>
+                )}
+              </div>
+              <OptionalNumericInput
+                id={shelfLifeId}
+                name="shelfLifeDays"
+                min={1}
+                max={365}
+                placeholder="Es. 4 giorni dopo l'apertura"
+                value={shelfLifeDays}
+                onChange={setShelfLifeDays}
+              />
             </div>
-            <input
-              type="number"
-              min="1"
-              placeholder="Es. 4 giorni dopo l'apertura o sfuso"
-              value={shelfLifeDays}
-              onChange={(e) =>
-                setShelfLifeDays(e.target.value === "" ? "" : parseInt(e.target.value) || "")
-              }
-              className="w-full px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-            />
-          </div>
+          )}
 
           {/* Opzione Conservazione nel Freezer */}
           {!isShoppingListMode && (
@@ -458,7 +472,7 @@ function ProductAddPopupContent({
             type="button"
             onClick={handleSave}
             disabled={isSaving || !name.trim()}
-            className="flex-1 px-5 py-2.5 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-green-900/20 transition-all"
+            className="flex-1 min-h-[46px] px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-2xl font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm transition-all touch-manipulation cursor-pointer"
           >
             {isSaving ? (
               <span>Salvataggio...</span>
@@ -476,6 +490,6 @@ function ProductAddPopupContent({
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

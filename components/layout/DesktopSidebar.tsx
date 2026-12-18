@@ -13,10 +13,8 @@ import {
   Sparkles,
   Leaf,
 } from "lucide-react";
-import { auth, db } from "@/lib/firebase";
-import { doc, getDoc } from "firebase/firestore";
-import type { UserProfile } from "@/types/firestore/userProfileType";
 import { useAssistant } from "@/context/AssistantContext";
+import { usePantryData } from "@/context/PantryDataContext";
 
 import {
   ALL_APP_SCREENS,
@@ -35,11 +33,11 @@ const ICON_MAP: Record<string, React.ElementType> = {
 
 export function DesktopSidebar() {
   const pathname = usePathname();
-  const [userName, setUserName] = useState<string>("");
-  const [userEmail, setUserEmail] = useState<string>("");
+  const { userDisplayName: userName, userEmail, userProfile } = usePantryData();
   const { isAssistantOpen, toggleAssistant } = useAssistant();
+  const [overrideTabIds, setOverrideTabIds] = useState<string[] | null>(null);
 
-  const [activeTabIds, setActiveTabIds] = useState<string[]>(() => {
+  const [cachedTabIds] = useState<string[]>(() => {
     if (typeof window !== "undefined") {
       try {
         const local = localStorage.getItem("user_desktop_nav_tabs");
@@ -59,7 +57,7 @@ export function DesktopSidebar() {
     const handleTabsUpdated = (e: Event) => {
       const custom = e as CustomEvent<{ tabs: string[] }>;
       if (custom.detail?.tabs && Array.isArray(custom.detail.tabs)) {
-        setActiveTabIds(custom.detail.tabs);
+        setOverrideTabIds(custom.detail.tabs);
       }
     };
 
@@ -69,30 +67,11 @@ export function DesktopSidebar() {
     };
   }, []);
 
-  useEffect(() => {
-    const unsubscribe = auth.onAuthStateChanged(async (user) => {
-      if (user) {
-        setUserEmail(user.email || "");
-        setUserName(user.displayName || user.email?.split("@")[0] || "Utente");
-
-        try {
-          const userDoc = await getDoc(doc(db, "users", user.uid));
-          if (userDoc.exists()) {
-            const data = userDoc.data() as UserProfile;
-            if (data.userProfileName) setUserName(data.userProfileName);
-            if (data.userProfileDesktopNavTabs && Array.isArray(data.userProfileDesktopNavTabs) && data.userProfileDesktopNavTabs.length > 0) {
-              setActiveTabIds(data.userProfileDesktopNavTabs);
-              localStorage.setItem("user_desktop_nav_tabs", JSON.stringify(data.userProfileDesktopNavTabs));
-            }
-          }
-        } catch (err) {
-          console.warn("[DesktopSidebar] Errore recupero profilo:", err);
-        }
-      }
-    });
-
-    return () => unsubscribe();
-  }, []);
+  const activeTabIds =
+    overrideTabIds ??
+    (userProfile?.userProfileDesktopNavTabs && userProfile.userProfileDesktopNavTabs.length > 0
+      ? userProfile.userProfileDesktopNavTabs
+      : cachedTabIds);
 
   // Mappa delle schermate attive ordinate per desktop
   const navItems = activeTabIds

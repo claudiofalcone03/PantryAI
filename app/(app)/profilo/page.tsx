@@ -450,6 +450,8 @@ export default function ProfilePage() {
 										src={userData.photoURL}
 										alt="Foto profilo"
 										fill
+										sizes="96px"
+										loading="eager"
 										className="object-cover"
 										referrerPolicy="no-referrer"
 									/>

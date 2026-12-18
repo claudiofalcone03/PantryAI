@@ -10,6 +10,7 @@ import {
   getDocs,
   getDoc,
   updateDoc,
+  deleteDoc,
 } from "firebase/firestore";
 import type { ShoppingListItem } from "../../types/firestore/shoppingListItemType";
 import type { Product } from "../../types/firestore/productType";
@@ -150,20 +151,18 @@ export async function removeProductFromShoppingList(
 }
 
 // Elimina un elemento dalla lista della spesa SENZA eliminare il prodotto in dispensa.
-// Se il prodotto esiste in dispensa, disattiva il carrello (addToShoppingList: false).
+// Se il prodotto esiste ancora in dispensa, disattiva il carrello (addToShoppingList: false).
+// La cancellazione dell'elemento è sempre isolata così un prodotto già eliminato non può bloccarla.
 export async function deleteShoppingListItem(
   listItemId: string,
   productId?: string | null,
   pantryId?: string | null
 ): Promise<void> {
-  const batch = writeBatch(db);
-  batch.delete(doc(db, "shoppingListItems", listItemId));
-
   let targetProductId = productId;
   let targetPantryId = pantryId;
   let didUpdateInventory = false;
 
-  // Se l'ID prodotto o della dispensa non è passato esplicitamente, controlliamo il documento della lista
+  // Se l'ID prodotto o della dispensa non è passato esplicitamente, controlliamo il documento della lista prima di eliminarlo
   if (!targetProductId || !targetPantryId) {
     try {
       const itemSnap = await getDoc(doc(db, "shoppingListItems", listItemId));
@@ -177,18 +176,28 @@ export async function deleteShoppingListItem(
     }
   }
 
-  // 1. Aggiorna il prodotto principale associato
+  // 1. Elimina subito e in modo garantito l'elemento dalla lista della spesa
+  await deleteDoc(doc(db, "shoppingListItems", listItemId));
+
+  // 2. Aggiorna in modo sicuro (non bloccante) il prodotto principale associato, solo se esiste ancora
   if (targetProductId) {
-    const productRef = doc(db, "products", targetProductId);
-    batch.update(productRef, {
-      addToShoppingList: false,
-      productShoppingListItemId: null,
-      productUpdatedAt: serverTimestamp(),
-    });
-    didUpdateInventory = true;
+    try {
+      const productRef = doc(db, "products", targetProductId);
+      const productSnap = await getDoc(productRef);
+      if (productSnap.exists()) {
+        await updateDoc(productRef, {
+          addToShoppingList: false,
+          productShoppingListItemId: null,
+          productUpdatedAt: serverTimestamp(),
+        });
+        didUpdateInventory = true;
+      }
+    } catch (err) {
+      console.warn("Prodotto collegato non aggiornato durante rimozione dalla spesa:", err);
+    }
   }
 
-  // 2. Controllo prodotti correlati nella STESSA dispensa (rispetta rigidamente le regole di sicurezza Firestore)
+  // 3. Controllo eventuali altri prodotti correlati nella stessa dispensa
   if (targetPantryId) {
     try {
       const q = query(
@@ -197,22 +206,27 @@ export async function deleteShoppingListItem(
         where("productShoppingListItemId", "==", listItemId)
       );
       const snap = await getDocs(q);
+      const updates: Promise<void>[] = [];
       snap.forEach((pDoc) => {
         if (pDoc.id !== targetProductId) {
-          batch.update(pDoc.ref, {
-            addToShoppingList: false,
-            productShoppingListItemId: null,
-            productUpdatedAt: serverTimestamp(),
-          });
+          updates.push(
+            updateDoc(pDoc.ref, {
+              addToShoppingList: false,
+              productShoppingListItemId: null,
+              productUpdatedAt: serverTimestamp(),
+            })
+          );
           didUpdateInventory = true;
         }
       });
+      if (updates.length > 0) {
+        await Promise.allSettled(updates);
+      }
     } catch (err) {
       console.warn("Controllo prodotti referenziati con targetPantryId:", err);
     }
   }
 
-  await batch.commit();
   dispatchShoppingListEvents(didUpdateInventory);
 }
 
@@ -374,20 +388,30 @@ export async function deleteCompletedShoppingListItems(pantryId: string): Promis
     const snap = await getDocs(q);
     if (snap.empty) return 0;
 
-    const batch = writeBatch(db);
+    const deleteBatch = writeBatch(db);
+    const productIdsToUnlink = new Set<string>();
     snap.docs.forEach((itemDoc) => {
       const data = itemDoc.data() as ShoppingListItem;
-      batch.delete(itemDoc.ref);
+      deleteBatch.delete(itemDoc.ref);
       if (data.listItemProductId) {
-        batch.update(doc(db, "products", data.listItemProductId), {
-          addToShoppingList: false,
-          productShoppingListItemId: null,
-          productUpdatedAt: serverTimestamp(),
-        });
+        productIdsToUnlink.add(data.listItemProductId);
       }
     });
 
-    await batch.commit();
+    await deleteBatch.commit();
+
+    if (productIdsToUnlink.size > 0) {
+      await Promise.allSettled(
+        Array.from(productIdsToUnlink).map((prodId) =>
+          updateDoc(doc(db, "products", prodId), {
+            addToShoppingList: false,
+            productShoppingListItemId: null,
+            productUpdatedAt: serverTimestamp(),
+          })
+        )
+      );
+    }
+
     dispatchShoppingListEvents(true);
     return snap.size;
   } catch (err) {
@@ -409,20 +433,30 @@ export async function clearAllShoppingListItems(pantryId: string): Promise<numbe
     const snap = await getDocs(q);
     if (snap.empty) return 0;
 
-    const batch = writeBatch(db);
+    const deleteBatch = writeBatch(db);
+    const productIdsToUnlink = new Set<string>();
     snap.docs.forEach((itemDoc) => {
       const data = itemDoc.data() as ShoppingListItem;
-      batch.delete(itemDoc.ref);
+      deleteBatch.delete(itemDoc.ref);
       if (data.listItemProductId) {
-        batch.update(doc(db, "products", data.listItemProductId), {
-          addToShoppingList: false,
-          productShoppingListItemId: null,
-          productUpdatedAt: serverTimestamp(),
-        });
+        productIdsToUnlink.add(data.listItemProductId);
       }
     });
 
-    await batch.commit();
+    await deleteBatch.commit();
+
+    if (productIdsToUnlink.size > 0) {
+      await Promise.allSettled(
+        Array.from(productIdsToUnlink).map((prodId) =>
+          updateDoc(doc(db, "products", prodId), {
+            addToShoppingList: false,
+            productShoppingListItemId: null,
+            productUpdatedAt: serverTimestamp(),
+          })
+        )
+      );
+    }
+
     dispatchShoppingListEvents(true);
     return snap.size;
   } catch (err) {

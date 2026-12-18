@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: 'PantryAI',
     short_name: 'PantryAI',
     description: 'La tua dispensa smart con AI',
-    start_url: '/',
+    start_url: '/inventario',
     scope: '/',
     display: 'standalone',
     orientation: 'portrait',

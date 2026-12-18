@@ -14,6 +14,7 @@ import {
   OfflineMutation,
 } from "./indexedDb";
 import { deleteShoppingListItem } from "../firestore/shoppingList";
+import { ZERO_QUANTITY_RESET_FIELDS } from "../firestore/products";
 
 type SyncListener = (status: {
   isSyncing: boolean;
@@ -103,10 +104,15 @@ async function executeSingleMutation(mutation: OfflineMutation): Promise<void> {
     case "CONSUME_PRODUCT": {
       if (!docId) return;
       const ref = doc(db, "products", docId);
-      await updateDoc(ref, {
-        productQuantity: payload.newQuantity,
+      const nextQty = Math.max(0, Number(payload.newQuantity) || 0);
+      const updateData: Record<string, unknown> = {
+        productQuantity: nextQty,
         productUpdatedAt: serverTimestamp(),
-      });
+      };
+      if (nextQty <= 0) {
+        Object.assign(updateData, ZERO_QUANTITY_RESET_FIELDS);
+      }
+      await updateDoc(ref, updateData);
       break;
     }
 
@@ -125,15 +131,13 @@ async function executeSingleMutation(mutation: OfflineMutation): Promise<void> {
     case "UPDATE_PRODUCT_QTY": {
       if (!docId) return;
       const ref = doc(db, "products", docId);
-      const updateData: any = {
-        productQuantity: Math.max(0, payload.quantity),
+      const nextQty = Math.max(0, Number(payload.quantity) || 0);
+      const updateData: Record<string, unknown> = {
+        productQuantity: nextQty,
         productUpdatedAt: serverTimestamp(),
       };
-      if (payload.quantity <= 0) {
-        updateData.expiryDateProduct = null;
-        updateData.productOpenedExpiryAt = null;
-        updateData.productFrozenExpiryAt = null;
-        updateData.originalExpiryDateBeforeFreeze = null;
+      if (nextQty <= 0) {
+        Object.assign(updateData, ZERO_QUANTITY_RESET_FIELDS);
       }
       await updateDoc(ref, updateData);
       break;

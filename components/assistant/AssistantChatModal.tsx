@@ -57,6 +57,8 @@ import {
 } from "@/lib/firestore/userMemory";
 import type { AssistantMessage, ProposedAction, AssistantErrorDetails } from "@/types/assistant/assistantType";
 import type { Product } from "@/types/firestore/productType";
+import { getEffectiveExpiryDate, toValidDate } from "@/lib/firestore/pantries";
+import { useOptionalPantryData } from "@/context/PantryDataContext";
 import { Timestamp, doc, getDoc } from "firebase/firestore";
 
 /**
@@ -81,9 +83,25 @@ function isMemoryPreferenceIntent(text: string): boolean {
  * Traduce e formatta in modo trasparente gli errori del server/LLM (es. 503, 429, permessi)
  * per renderli chiaramente comprensibili all'utente e utili al debug tecnico.
  */
-function parseAiOrServerError(err: any, retryText?: string): AssistantErrorDetails {
-  const rawMessage = err?.message || String(err) || "Errore sconosciuto";
-  const rawCode = err?.code || err?.status || (rawMessage.match(/\b(503|429|403|401|400|500)\b/)?.[1]);
+function parseAiOrServerError(err: unknown, retryText?: string): AssistantErrorDetails {
+  const errObj = err as { message?: string; code?: string | number; status?: string | number } | null;
+  const rawMessage = errObj?.message || String(err) || "Errore sconosciuto";
+  const isClientRuntimeError =
+    err instanceof TypeError ||
+    err instanceof ReferenceError ||
+    err instanceof RangeError ||
+    err instanceof SyntaxError;
+
+  if (isClientRuntimeError) {
+    return {
+      code: "CLIENT_ERROR",
+      message: "Si è verificato un errore interno nell'app durante la preparazione della richiesta.",
+      technicalDetails: rawMessage,
+      retryText,
+    };
+  }
+
+  const rawCode = errObj?.code || errObj?.status || (rawMessage.match(/\b(503|429|403|401|400|500)\b/)?.[1]);
 
   let code: string | number = rawCode || "SERVER_ERROR";
   let userExplanation = "Si è verificato un errore durante l'elaborazione del messaggio.";
@@ -155,11 +173,32 @@ export function AssistantChatModal({
   pantryCategories = [],
   products = [],
 }: AssistantChatModalProps) {
+  const pantryData = useOptionalPantryData();
   const [userId, setUserId] = useState<string | null>(auth.currentUser?.uid || null);
-  const [effectivePantryId, setEffectivePantryId] = useState<string>(pantryId || "");
-  const [effectivePantryName, setEffectivePantryName] = useState<string>(pantryName || "Dispensa");
-  const [effectiveCategories, setEffectiveCategories] = useState<string[]>(pantryCategories || []);
-  const [effectiveProducts, setEffectiveProducts] = useState<Product[]>(products || []);
+  const [fallbackPantryId, setFallbackPantryId] = useState<string>(pantryId || "");
+  const [fallbackPantryName, setFallbackPantryName] = useState<string>(pantryName || "Dispensa");
+  const [fallbackCategories, setFallbackCategories] = useState<string[]>(pantryCategories || []);
+  const [fallbackProducts, setFallbackProducts] = useState<Product[]>(products || []);
+
+  const effectiveUserId = pantryData?.userId || userId || auth.currentUser?.uid || null;
+  const effectivePantryId = pantryId || pantryData?.currentPantryId || fallbackPantryId;
+  const effectivePantryName =
+    (pantryName && pantryName !== "Dispensa" ? pantryName : "") ||
+    pantryData?.pantryName ||
+    fallbackPantryName ||
+    "Dispensa";
+  const effectiveCategories =
+    pantryCategories.length > 0
+      ? pantryCategories
+      : pantryData && pantryData.pantryCategories.length > 0
+      ? pantryData.pantryCategories
+      : fallbackCategories;
+  const effectiveProducts =
+    products.length > 0
+      ? products
+      : pantryData && pantryData.products.length > 0
+      ? pantryData.products
+      : fallbackProducts;
 
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [inputValue, setInputValue] = useState("");
@@ -167,6 +206,8 @@ export function AssistantChatModal({
   const [isListening, setIsListening] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
+  const [clientErrorBanner, setClientErrorBanner] = useState<AssistantErrorDetails | null>(null);
   const [applyingActionId, setApplyingActionId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -207,52 +248,42 @@ export function AssistantChatModal({
     return () => unsub();
   }, []);
 
-  // Sincronizza quando cambiano le prop esterne
-  useEffect(() => {
-    if (pantryId) setEffectivePantryId(pantryId);
-    if (pantryName) setEffectivePantryName(pantryName);
-    if (pantryCategories && pantryCategories.length > 0) setEffectiveCategories(pantryCategories);
-    if (products && products.length > 0) setEffectiveProducts(products);
-  }, [pantryId, pantryName, pantryCategories, products]);
-
-  // Se la modal è aperta ma non c'è una dispensa id valida, prova a caricarla direttamente
+  // Se la modal è aperta ma né le prop né PantryDataContext hanno ancora risolto la dispensa, fallback diretto
   useEffect(() => {
     if (!isOpen) return;
-    const uid = userId || auth.currentUser?.uid;
-    if (!uid) return;
+    const uid = effectiveUserId;
+    if (!uid || effectivePantryId) return;
 
-    if (!effectivePantryId) {
-      getDoc(doc(db, "users", uid))
-        .then(async (uDoc) => {
-          if (!uDoc.exists()) return;
-          const uData = uDoc.data();
-          const pId = uData?.userProfileCurrentPantryId || uData?.userProfilePantryIds?.[0];
-          if (pId) {
-            setEffectivePantryId(pId);
-            const [pSnap, pProds] = await Promise.all([
-              getDoc(doc(db, "pantries", pId)),
-              getProductsByPantry(pId),
-            ]);
-            if (pSnap.exists()) {
-              const pData = pSnap.data();
-              if (pData?.pantryName) setEffectivePantryName(pData.pantryName);
-              if (pData?.pantryCategories && pData.pantryCategories.length > 0) {
-                setEffectiveCategories(pData.pantryCategories);
-              }
-            }
-            if (pProds && pProds.length > 0) {
-              setEffectiveProducts(pProds);
+    getDoc(doc(db, "users", uid))
+      .then(async (uDoc) => {
+        if (!uDoc.exists()) return;
+        const uData = uDoc.data();
+        const pId = uData?.userProfileCurrentPantryId || uData?.userProfilePantryIds?.[0];
+        if (pId) {
+          setFallbackPantryId(pId);
+          const [pSnap, pProds] = await Promise.all([
+            getDoc(doc(db, "pantries", pId)),
+            getProductsByPantry(pId),
+          ]);
+          if (pSnap.exists()) {
+            const pData = pSnap.data();
+            if (pData?.pantryName) setFallbackPantryName(pData.pantryName);
+            if (pData?.pantryCategories && pData.pantryCategories.length > 0) {
+              setFallbackCategories(pData.pantryCategories);
             }
           }
-        })
-        .catch((err) => console.warn("[AssistantChat] Errore risoluzione dispensa:", err));
-    }
-  }, [isOpen, userId, effectivePantryId]);
+          if (pProds && pProds.length > 0) {
+            setFallbackProducts(pProds);
+          }
+        }
+      })
+      .catch((err) => console.warn("[AssistantChat] Errore risoluzione dispensa:", err));
+  }, [isOpen, effectiveUserId, effectivePantryId]);
 
   // Sottoscrizione ai messaggi Firestore
   useEffect(() => {
-    const uid = userId || auth.currentUser?.uid;
-    const pid = effectivePantryId || pantryId;
+    const uid = effectiveUserId;
+    const pid = effectivePantryId;
     if (!isOpen || !uid || !pid) return;
 
     const unsubscribe = subscribeAssistantMessages(uid, pid, (msgs) => {
@@ -260,7 +291,7 @@ export function AssistantChatModal({
     });
 
     return () => unsubscribe();
-  }, [isOpen, userId, effectivePantryId, pantryId]);
+  }, [isOpen, effectiveUserId, effectivePantryId]);
 
   // Scroll automatico all'ultimo messaggio
   useEffect(() => {
@@ -311,8 +342,9 @@ export function AssistantChatModal({
 
   // Gestione Inizializzazione Registrazione Vocale con MediaRecorder & Gemini
   const startSpeechRecognition = useCallback(async () => {
+    setVoiceFeedback(null);
     if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      alert("Il microfono non è supportato su questo dispositivo/browser.");
+      setVoiceFeedback("Il microfono non è supportato su questo dispositivo o browser.");
       return;
     }
 
@@ -375,6 +407,7 @@ export function AssistantChatModal({
 
         if (audioBlob.size < 200) {
           console.warn("[AssistantChat] Audio troppo breve per la trascrizione.");
+          setVoiceFeedback("Registrazione troppo breve o silenziosa. Tieni attivo il microfono e riprova.");
           return;
         }
 
@@ -383,40 +416,52 @@ export function AssistantChatModal({
           const reader = new FileReader();
           reader.readAsDataURL(audioBlob);
           reader.onloadend = async () => {
-            const base64Data = (reader.result as string) || "";
-            if (base64Data) {
-              const res = await transcribeAndParseVoiceInput(
-                base64Data,
-                recordedMime,
-                "chat_message",
-                effectiveCategories,
-                effectiveProducts.map((p) => ({
-                  id: p.productId || "",
-                  name: p.productName,
-                  quantity: p.productQuantity,
-                  category: p.productCategory,
-                  isOpened: !!p.productOpenedAt,
-                  isFrozen: !!p.isFrozen,
-                }))
-              );
-              if (res.rawTranscript) {
-                const prefix = prefixTextRef.current;
-                const transcript = res.rawTranscript.trim();
-                const fullText = prefix ? `${prefix} ${transcript}` : transcript;
-                setInputValue(fullText);
-                inputValueRef.current = fullText;
+            try {
+              const base64Data = (reader.result as string) || "";
+              if (base64Data) {
+                const res = await transcribeAndParseVoiceInput(
+                  base64Data,
+                  recordedMime,
+                  "chat_message",
+                  effectiveCategories,
+                  effectiveProducts.map((p) => ({
+                    id: p.productId || "",
+                    name: p.productName,
+                    quantity: p.productQuantity,
+                    category: p.productCategory,
+                    isOpened: !!p.productOpenedAt,
+                    isFrozen: !!p.isFrozen,
+                  }))
+                );
+                if (res.rawTranscript) {
+                  const prefix = prefixTextRef.current;
+                  const transcript = res.rawTranscript.trim();
+                  const fullText = prefix ? `${prefix} ${transcript}` : transcript;
+                  setInputValue(fullText);
+                  inputValueRef.current = fullText;
 
-                if (autoSendRef.current && fullText.trim()) {
-                  handleSendMessageRef.current?.(fullText);
+                  if (autoSendRef.current && fullText.trim()) {
+                    handleSendMessageRef.current?.(fullText);
+                  }
+                } else {
+                  console.warn("[AssistantChat] Nessuna trascrizione ricevuta da Gemini.");
+                  setVoiceFeedback("Nessuna voce riconosciuta nella registrazione. Riprova parlando vicino al microfono.");
                 }
-              } else {
-                console.warn("[AssistantChat] Nessuna trascrizione ricevuta da Gemini.");
               }
+            } catch (innerErr) {
+              console.error("[AssistantChat] Errore trascrizione vocale:", innerErr);
+              setVoiceFeedback("Errore durante la trascrizione vocale con Gemini.");
+            } finally {
+              setIsTranscribing(false);
             }
+          };
+          reader.onerror = () => {
+            setVoiceFeedback("Impossibile elaborare l'audio registrato.");
             setIsTranscribing(false);
           };
         } catch (err) {
           console.error("[AssistantChat] Errore trascrizione vocale:", err);
+          setVoiceFeedback("Errore durante la trascrizione vocale.");
           setIsTranscribing(false);
         }
       };
@@ -427,7 +472,7 @@ export function AssistantChatModal({
       clearRecordingTimer();
       cleanupStream();
       setIsListening(false);
-      alert("Impossibile accedere al microfono. Verifica i permessi del browser.");
+      setVoiceFeedback("Impossibile accedere al microfono. Verifica i permessi del browser.");
     }
   }, [cleanupStream, effectiveCategories, effectiveProducts]);
 
@@ -482,20 +527,20 @@ export function AssistantChatModal({
       stopSpeechRecognition();
     }
 
-    const currentUid = userId || auth.currentUser?.uid;
+    const currentUid = effectiveUserId;
     if (!currentUid) {
-      alert("Effettua l'accesso per poter comunicare con l'assistente.");
+      setVoiceFeedback("Effettua l'accesso per poter comunicare con l'assistente.");
       return;
     }
 
-    let targetPantryId = effectivePantryId || pantryId;
+    let targetPantryId = effectivePantryId;
     if (!targetPantryId) {
       try {
         const uDoc = await getDoc(doc(db, "users", currentUid));
         const uData = uDoc.data();
         targetPantryId = uData?.userProfileCurrentPantryId || uData?.userProfilePantryIds?.[0] || "";
         if (targetPantryId) {
-          setEffectivePantryId(targetPantryId);
+          setFallbackPantryId(targetPantryId);
         }
       } catch (err) {
         console.warn("[AssistantChat] Errore recupero dispensa al volo:", err);
@@ -504,31 +549,33 @@ export function AssistantChatModal({
 
     if (!targetPantryId) {
       targetPantryId = "default_pantry";
-      setEffectivePantryId(targetPantryId);
+      setFallbackPantryId(targetPantryId);
     }
 
     setInputValue("");
+    setClientErrorBanner(null);
+    setVoiceFeedback(null);
     setIsLoading(true);
 
     try {
       // 1. Salva messaggio utente su Firestore
       await sendUserAssistantMessage(currentUid, targetPantryId, text);
 
-      // 2. Prepara il contesto per Gemini
-      const prodsToUse = effectiveProducts.length > 0 ? effectiveProducts : products;
+      // 2. Prepara il contesto per Gemini (usa getEffectiveExpiryDate per supportare Timestamp, Date, stringhe e cache IndexedDB)
+      const prodsToUse = effectiveProducts;
+      const nowMs = Date.now();
+      const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
       const expiringProds = prodsToUse
-        .filter((p) => {
-          if (!p.expiryDateProduct) return false;
-          const diff = p.expiryDateProduct.toMillis() - Date.now();
-          return diff <= 3 * 24 * 60 * 60 * 1000;
+        .map((p) => ({ product: p, effectiveExpiry: getEffectiveExpiryDate(p) }))
+        .filter(({ effectiveExpiry }) => {
+          if (!effectiveExpiry) return false;
+          return effectiveExpiry.getTime() - nowMs <= threeDaysMs;
         })
-        .map((p) => ({
+        .map(({ product: p, effectiveExpiry }) => ({
           id: p.productId || "",
           name: p.productName,
           quantity: p.productQuantity,
-          expiryDateStr: p.expiryDateProduct
-            ? new Date(p.expiryDateProduct.toMillis()).toLocaleDateString("it-IT")
-            : undefined,
+          expiryDateStr: effectiveExpiry?.toLocaleDateString("it-IT"),
         }));
 
       let userDietaryContext = "";
@@ -557,20 +604,23 @@ export function AssistantChatModal({
       } else {
         // Standard path: gestione operazioni dispensa, riconciliazione prodotti e ricette
         const context: PantryCopilotContext = {
-          pantryName: effectivePantryName || pantryName,
-          categories: effectiveCategories.length > 0 ? effectiveCategories : pantryCategories,
-          products: prodsToUse.map((p) => ({
-            id: p.productId || "",
-            name: p.productName,
-            quantity: p.productQuantity,
-            unit: p.productUnitOfMeasure,
-            category: p.productCategory,
-            isOpened: !!p.productOpenedAt,
-            isFrozen: !!p.isFrozen,
-            expiryDateStr: p.expiryDateProduct
-              ? new Date(p.expiryDateProduct.toMillis()).toLocaleDateString("it-IT")
-              : undefined,
-          })),
+          pantryName: effectivePantryName,
+          categories: effectiveCategories,
+          products: prodsToUse.map((p) => {
+            const effectiveExpiry = getEffectiveExpiryDate(p);
+            return {
+              id: p.productId || "",
+              name: p.productName,
+              quantity: p.productQuantity,
+              unit: p.productUnitOfMeasure,
+              category: p.productCategory,
+              isOpened: !!p.productOpenedAt,
+              isFrozen: !!p.isFrozen,
+              expiryDateStr: effectiveExpiry
+                ? effectiveExpiry.toLocaleDateString("it-IT")
+                : undefined,
+            };
+          }),
           expiringProducts: expiringProds,
           userDietaryContext,
         };
@@ -591,18 +641,23 @@ export function AssistantChatModal({
           console.warn("[AssistantChat] Avviso apprendimento memoria in background:", err)
         );
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("[AssistantChat] Errore invio messaggio:", err);
       const parsedError = parseAiOrServerError(err, text);
-      await saveAssistantReply(
-        currentUid,
-        targetPantryId,
-        parsedError.message,
-        [],
-        parsedError
-      ).catch((saveErr) => {
-        console.error("[AssistantChat] Impossibile salvare messaggio di errore su Firestore:", saveErr);
-      });
+      if (parsedError.code === "CLIENT_ERROR") {
+        // Non inquinare la cronologia Firestore con errori interni del client
+        setClientErrorBanner(parsedError);
+      } else {
+        await saveAssistantReply(
+          currentUid,
+          targetPantryId,
+          parsedError.message,
+          [],
+          parsedError
+        ).catch((saveErr) => {
+          console.error("[AssistantChat] Impossibile salvare messaggio di errore su Firestore:", saveErr);
+        });
+      }
     } finally {
       setIsLoading(false);
     }
@@ -614,8 +669,8 @@ export function AssistantChatModal({
 
   // Conferma ed esecuzione di un'azione proposta
   const handleApplyAction = async (msgId: string, action: ProposedAction) => {
-    const currentUid = userId || auth.currentUser?.uid;
-    const targetPantryId = effectivePantryId || pantryId;
+    const currentUid = effectiveUserId;
+    const targetPantryId = effectivePantryId;
     if (!currentUid || !targetPantryId) return;
 
     setApplyingActionId(action.id);
@@ -624,8 +679,7 @@ export function AssistantChatModal({
       const { type, payload } = action;
 
       if (type === "add_product") {
-        const prodsToUse = effectiveProducts.length > 0 ? effectiveProducts : (products || []);
-        const match = findPantryMatch(payload.productName || "", prodsToUse);
+        const match = findPantryMatch(payload.productName || "", effectiveProducts);
 
         // Se l'alimento è già presente in dispensa, aggiorna la quantità del prodotto esistente invece di duplicarlo
         if (match.matched && match.matchedProduct && match.matchedProduct.productId) {
@@ -642,7 +696,7 @@ export function AssistantChatModal({
           if (payload.productExpiryDate) {
             const newExpDate = new Date(payload.productExpiryDate);
             if (!isNaN(newExpDate.getTime())) {
-              const existingExpDate = existing.expiryDateProduct?.toDate?.();
+              const existingExpDate = toValidDate(existing.expiryDateProduct);
               if (!existingExpDate || newExpDate < existingExpDate) {
                 updateData.expiryDateProduct = Timestamp.fromDate(newExpDate);
               }
@@ -678,9 +732,8 @@ export function AssistantChatModal({
         if (payload.productExpiryDate) {
           const newExpDate = new Date(payload.productExpiryDate);
           if (!isNaN(newExpDate.getTime())) {
-            const prodsToUse = effectiveProducts.length > 0 ? effectiveProducts : (products || []);
-            const existingProduct = prodsToUse.find((p) => p.productId === payload.productId);
-            const existingExpDate = existingProduct?.expiryDateProduct?.toDate?.();
+            const existingProduct = effectiveProducts.find((p) => p.productId === payload.productId);
+            const existingExpDate = toValidDate(existingProduct?.expiryDateProduct);
             if (!existingExpDate || newExpDate < existingExpDate) {
               updateData.expiryDateProduct = Timestamp.fromDate(newExpDate);
             }
@@ -737,8 +790,8 @@ export function AssistantChatModal({
 
   // Annullamento di un'azione proposta
   const handleCancelAction = async (msgId: string, actionId: string) => {
-    const currentUid = userId || auth.currentUser?.uid;
-    const targetPantryId = effectivePantryId || pantryId;
+    const currentUid = effectiveUserId;
+    const targetPantryId = effectivePantryId;
     if (!currentUid || !targetPantryId) return;
 
     try {
@@ -750,8 +803,8 @@ export function AssistantChatModal({
 
   // Cancellazione cronologia chat
   const handleClearChat = async () => {
-    const currentUid = userId || auth.currentUser?.uid;
-    const targetPantryId = effectivePantryId || pantryId;
+    const currentUid = effectiveUserId;
+    const targetPantryId = effectivePantryId;
     if (!currentUid || !targetPantryId) return;
 
     const confirm = window.confirm(
@@ -802,7 +855,7 @@ export function AssistantChatModal({
               </span>
             </div>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate max-w-[200px] sm:max-w-xs">
-              {effectivePantryName || pantryName} • {effectiveProducts.length || products.length} prodotti
+              {effectivePantryName} • {effectiveProducts.length} prodotti
             </p>
           </div>
         </div>
@@ -1079,8 +1132,73 @@ export function AssistantChatModal({
             </div>
           )}
 
+          {clientErrorBanner && (
+            <div className="rounded-2xl p-3.5 bg-rose-50/95 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-950 dark:text-rose-100 shadow-xs space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold">Errore App</span>
+                      <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-rose-200/80 dark:bg-rose-900 text-rose-900 dark:text-rose-200">
+                        {clientErrorBanner.code}
+                      </span>
+                    </div>
+                    <p className="text-xs mt-1 leading-relaxed">{clientErrorBanner.message}</p>
+                    {clientErrorBanner.technicalDetails && (
+                      <p className="text-[11px] font-mono text-rose-700 dark:text-rose-300 mt-1 break-words">
+                        {clientErrorBanner.technicalDetails}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setClientErrorBanner(null)}
+                  aria-label="Chiudi avviso errore"
+                  className="p-1 rounded-lg hover:bg-rose-200/50 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-300 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {clientErrorBanner.retryText && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => handleSendMessage(clientErrorBanner.retryText)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    <span>Riprova invio</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <div ref={messagesEndRef} />
         </div>
+
+        {/* Avviso inline per microfono / trascrizione vocale */}
+        {voiceFeedback && (
+          <div
+            role="status"
+            className="px-4 py-2 bg-amber-50 dark:bg-amber-950/40 border-t border-amber-200 dark:border-amber-800/70 flex items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200 shrink-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="leading-snug">{voiceFeedback}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVoiceFeedback(null)}
+              aria-label="Chiudi avviso microfono"
+              className="p-1 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/50 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Banner Trascrizione in Corso */}
         {isTranscribing && (
@@ -1095,9 +1213,9 @@ export function AssistantChatModal({
 
         {/* Banner Registrazione Vocale Attiva con Timer, Onde e Controlli Rapidi */}
         {isListening && (
-          <div className="px-4 py-3 bg-rose-50 dark:bg-rose-950/40 border-t border-rose-200 dark:border-rose-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-800 dark:text-rose-200 animate-in fade-in duration-150 shrink-0">
+          <div className="px-3 sm:px-4 py-2.5 bg-rose-50 dark:bg-rose-950/40 border-t border-rose-200 dark:border-rose-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-200 animate-in fade-in duration-150 shrink-0">
             {/* Visualizzazione Registrazione & Timer & Onde */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
               {/* Pallino pulsante */}
               <div className="relative flex items-center justify-center shrink-0">
                 <span className="w-3.5 h-3.5 rounded-full bg-rose-500 animate-ping absolute" />
@@ -1105,12 +1223,12 @@ export function AssistantChatModal({
               </div>
 
               {/* Timer Durata */}
-              <span className="font-mono font-bold text-rose-700 dark:text-rose-300 bg-rose-100 dark:bg-rose-900/60 px-2 py-0.5 rounded-md tracking-wider">
+              <span className="font-mono font-bold text-rose-700 dark:text-rose-300 bg-rose-100 dark:bg-rose-900/60 px-2 py-0.5 rounded-md tracking-wider shrink-0">
                 {formatDuration(recordingDuration)}
               </span>
 
               {/* Onde sonore animate */}
-              <div className="flex items-center gap-1 h-4">
+              <div className="flex items-center gap-1 h-4 shrink-0">
                 <span className="w-1 bg-rose-500 rounded-full animate-pulse h-3" />
                 <span className="w-1 bg-rose-600 rounded-full animate-bounce h-4" />
                 <span className="w-1 bg-rose-500 rounded-full animate-pulse h-2" />
@@ -1118,30 +1236,30 @@ export function AssistantChatModal({
               </div>
 
               <span className="font-medium truncate text-rose-700 dark:text-rose-300">
-                Registrazione in corso... parla pure
+                Registrazione in corso...
               </span>
             </div>
 
-            {/* Pulsanti di Azione: Annulla, Ferma e Trascrivi, Invia Subito */}
-            <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+            {/* Pulsanti di Azione: singola riga compatta anche a 390px */}
+            <div className="flex items-center justify-end gap-1.5 w-full sm:w-auto shrink-0">
               <button
                 type="button"
                 onClick={cancelRecording}
-                className="px-2.5 py-1.5 rounded-xl text-zinc-600 dark:text-zinc-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 font-medium transition-colors inline-flex items-center gap-1"
+                className="px-2.5 py-1.5 rounded-xl text-zinc-600 dark:text-zinc-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
                 title="Annulla registrazione senza salvare"
               >
-                <X className="w-3.5 h-3.5" />
-                Annulla
+                <X className="w-3.5 h-3.5 shrink-0" />
+                <span>Annulla</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => stopSpeechRecognition()}
-                className="px-3 py-1.5 rounded-xl bg-zinc-200 hover:bg-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 font-bold transition-colors inline-flex items-center gap-1.5 shadow-xs"
+                className="px-2.5 py-1.5 rounded-xl bg-zinc-200 hover:bg-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 font-bold transition-colors inline-flex items-center gap-1 shadow-xs whitespace-nowrap"
                 title="Ferma e inserisci trascrizione nel testo per revisione"
               >
-                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                Ferma e trascrivi
+                <Check className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>Trascrivi</span>
               </button>
 
               <button
@@ -1149,11 +1267,11 @@ export function AssistantChatModal({
                 onClick={() => {
                   stopSpeechRecognition({ autoSend: true });
                 }}
-                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold transition-all shadow-sm shadow-rose-600/30 active:scale-95 inline-flex items-center gap-1.5"
+                className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold transition-all shadow-sm shadow-rose-600/30 active:scale-95 inline-flex items-center gap-1 whitespace-nowrap"
                 title="Trascrivi e invia subito all'assistente"
               >
-                <Send className="w-3.5 h-3.5" />
-                Invia subito
+                <Send className="w-3.5 h-3.5 shrink-0" />
+                <span>Invia</span>
               </button>
             </div>
           </div>

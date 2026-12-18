@@ -39,11 +39,14 @@ export function ShoppingListTopBar({
   }, [isMenuOpen]);
 
   return (
-    <div className="flex items-center justify-between px-4 pb-3.5 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 sticky top-0 z-30">
+    <header className="flex items-center justify-between px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] bg-white/85 dark:bg-zinc-900/85 backdrop-blur-xl border-b border-zinc-200/80 dark:border-zinc-800/80 sticky top-0 z-30">
       <div className="flex-1 min-w-0">
-        <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100 truncate">
-          {pantryName || "Caricamento..."}
+        <h1 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
+          {pantryName || "Lista Spesa"}
         </h1>
+        <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+          {totalItemsCount} {totalItemsCount === 1 ? "articolo in lista" : "articoli in lista"}
+        </p>
       </div>
       <div className="flex items-center gap-1.5 ml-2">
         {/* Dropdown Menu Eliminazione */}
@@ -52,7 +55,7 @@ export function ShoppingListTopBar({
             <button
               type="button"
               onClick={() => setIsMenuOpen(!isMenuOpen)}
-              className="p-2 text-zinc-600 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400 transition-colors rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+              className="p-2.5 text-zinc-600 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400 transition-colors rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95 touch-manipulation cursor-pointer"
               title="Opzioni eliminazione lista"
               aria-label="Opzioni eliminazione lista"
             >
@@ -60,7 +63,7 @@ export function ShoppingListTopBar({
             </button>
 
             {isMenuOpen && (
-              <div className="absolute right-0 top-11 w-52 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-xl z-50 py-1.5 animate-in fade-in zoom-in-95 duration-150">
+              <div className="absolute right-0 top-12 w-52 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-xl z-50 py-1.5 animate-in fade-in zoom-in-95 duration-150">
                 <button
                   type="button"
                   disabled={!hasPurchasedItems}
@@ -92,21 +95,25 @@ export function ShoppingListTopBar({
         )}
 
         <button
-          className="p-2 text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          type="button"
+          className="p-2.5 text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 active:scale-95 touch-manipulation cursor-pointer"
           title="Scannerizza prodotto"
+          aria-label="Scannerizza prodotto"
           onClick={onScanClick}
         >
           <ScanBarcode className="w-5 h-5" />
         </button>
         <button
-          className="p-2 bg-emerald-600 hover:bg-emerald-700 text-white transition-colors rounded-full shadow-xs cursor-pointer"
+          type="button"
+          className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white transition-all rounded-full shadow-xs active:scale-95 touch-manipulation cursor-pointer"
           title="Aggiungi prodotto alla lista"
+          aria-label="Aggiungi prodotto alla lista"
           onClick={onAddProduct}
         >
-          <Plus className="w-5 h-5" />
+          <Plus className="w-5 h-5 stroke-[2.4]" />
         </button>
         <MobileProfileButton />
       </div>
-    </div>
+    </header>
   );
 }

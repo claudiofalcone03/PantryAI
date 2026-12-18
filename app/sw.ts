@@ -66,8 +66,8 @@ self.addEventListener("push", (event: any) => {
 
     const options = {
       body,
-      icon: "/icons/icon-192x192.png",
-      badge: "/icons/icon-192x192.png",
+      icon: "/icon-192x192.png",
+      badge: "/icon-192x192.png",
       vibrate: [100, 50, 100],
       data: {
         url: clickUrl,
@@ -86,7 +86,7 @@ self.addEventListener("push", (event: any) => {
     event.waitUntil(
       self.registration.showNotification("PantryAI", {
         body: text,
-        icon: "/icons/icon-192x192.png",
+        icon: "/icon-192x192.png",
         data: { url: "/inventario" },
       })
     );

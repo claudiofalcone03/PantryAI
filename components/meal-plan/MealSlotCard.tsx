@@ -76,19 +76,10 @@ export const MealSlotCard: React.FC<MealSlotCardProps> = ({
   };
 
   return (
-    <div
-      onClick={handleCardClick}
-      onKeyDown={(e) => {
-        if (slotItem && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          onOpenDetail?.(slotItem);
-        }
-      }}
-      role={slotItem ? "button" : undefined}
-      tabIndex={slotItem ? 0 : undefined}
+    <article
       className={`rounded-2xl border p-4 transition-all duration-200 shadow-sm flex flex-col justify-between text-left ${
         slotItem
-          ? "bg-card border-border hover:border-primary/50 hover:shadow-md cursor-pointer group focus:outline-none focus:ring-2 focus:ring-primary/20"
+          ? "bg-card border-border hover:border-primary/50 hover:shadow-md group"
           : `${config.bgLight} border-dashed`
       }`}
     >
@@ -107,24 +98,18 @@ export const MealSlotCard: React.FC<MealSlotCardProps> = ({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onAssign();
-              }}
+              onClick={onAssign}
               aria-label={`Modifica ${config.label}`}
-              className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors"
+              className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
               title="Cambia o modifica piatto"
             >
               <Edit2 className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClear();
-              }}
+              onClick={onClear}
               aria-label={`Rimuovi ${config.label}`}
-              className="p-1 rounded-lg text-rose-500/80 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+              className="p-1.5 rounded-lg text-rose-500/80 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
               title="Svuota slot"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -135,7 +120,11 @@ export const MealSlotCard: React.FC<MealSlotCardProps> = ({
 
       {/* Contenuto principale: vuoto vs valorizzato */}
       {slotItem ? (
-        <div className="space-y-2 mt-1">
+        <button
+          type="button"
+          onClick={handleCardClick}
+          className="w-full text-left space-y-2 mt-1 rounded-xl cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
           <div className="flex items-start justify-between gap-2">
             <h4 className="font-semibold text-sm sm:text-base text-foreground leading-snug line-clamp-2 group-hover:text-primary transition-colors">
               {slotItem.recipeTitle}
@@ -201,7 +190,7 @@ export const MealSlotCard: React.FC<MealSlotCardProps> = ({
             <span>Vedi dettagli e ricetta</span>
             <ArrowRight className="w-3.5 h-3.5 transform group-hover:translate-x-1 transition-transform" />
           </div>
-        </div>
+        </button>
       ) : (
         <div className="flex flex-col items-center justify-center py-4 text-center space-y-2">
           <p className="text-xs text-muted-foreground">Nessun pasto pianificato</p>
@@ -229,7 +218,7 @@ export const MealSlotCard: React.FC<MealSlotCardProps> = ({
           </div>
         </div>
       )}
-    </div>
+    </article>
   );
 };
 

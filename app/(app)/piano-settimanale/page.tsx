@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef, useId } from "react";
 import {
   CalendarDays,
   ChevronLeft,
@@ -24,6 +24,7 @@ import {
   getProductsByPantry,
   getExpiringProductsByPantry,
 } from "@/lib/firestore/products";
+import { getEffectiveExpiryDate } from "@/lib/firestore/pantries";
 import {
   getWeekInfo,
   getWeeklyMealPlan,
@@ -46,6 +47,7 @@ import { MealDetailModal } from "@/components/meal-plan/MealDetailModal";
 import { AssignMealModal } from "@/components/meal-plan/AssignMealModal";
 import { WeeklyShoppingReviewModal } from "@/components/meal-plan/WeeklyShoppingReviewModal";
 import { MobileProfileButton } from "@/components/layout/MobileProfileButton";
+import { ModalDialog } from "@/components/ui/ModalDialog";
 
 const MEAL_SLOTS: MealSlotType[] = ["colazione", "pranzo", "merenda", "cena"];
 
@@ -70,6 +72,8 @@ export default function PianoSettimanalePage() {
   // Stati IA & Azioni
   const [isGeneratingAiWeekly, setIsGeneratingAiWeekly] = useState<boolean>(false);
   const [aiGeneratingSlot, setAiGeneratingSlot] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<"overwrite_ai_plan" | "clear_week" | null>(null);
+  const confirmDialogTitleId = useId();
 
   // Modali
   const [isShoppingModalOpen, setIsShoppingModalOpen] = useState<boolean>(false);
@@ -320,26 +324,20 @@ export default function PianoSettimanalePage() {
     }
   };
 
-  // Generatore IA Piano Settimanale Completo Anti-Spreco
-  const handleGenerateAiWeeklyPlan = async () => {
+  // Esecuzione effettiva Generatore IA Piano Settimanale Completo Anti-Spreco
+  const executeGenerateAiWeeklyPlan = async () => {
     if (!currentUser?.uid) return;
-
-    if (totalPlannedMeals > 0) {
-      const confirm = window.confirm(
-        "Hai già dei pasti pianificati in questa settimana. Vuoi sostituirli con il nuovo piano generato dall'IA anti-spreco?"
-      );
-      if (!confirm) return;
-    }
 
     setIsGeneratingAiWeekly(true);
     try {
-      const expiringSimple = expiringProducts.map((p) => ({
-        name: p.productName,
-        quantity: `${p.productQuantity}`,
-        expiryDate: p.expiryDateProduct
-          ? new Date(p.expiryDateProduct.toDate()).toLocaleDateString("it-IT")
-          : undefined,
-      }));
+      const expiringSimple = expiringProducts.map((p) => {
+        const effExpiry = getEffectiveExpiryDate(p);
+        return {
+          name: p.productName,
+          quantity: `${p.productQuantity}`,
+          expiryDate: effExpiry ? effExpiry.toLocaleDateString("it-IT") : undefined,
+        };
+      });
       const availableSimple = pantryItems.map((p) => ({
         name: p.productName,
         quantity: `${p.productQuantity}`,
@@ -425,13 +423,19 @@ export default function PianoSettimanalePage() {
     }
   };
 
-  // Reset intero piano settimanale
-  const handleClearWeek = async () => {
+  // Richiesta Generazione IA (con modale in-app se esistono già pasti)
+  const handleGenerateAiWeeklyPlan = () => {
+    if (!currentUser?.uid) return;
+    if (totalPlannedMeals > 0) {
+      setConfirmAction("overwrite_ai_plan");
+      return;
+    }
+    void executeGenerateAiWeeklyPlan();
+  };
+
+  // Esecuzione Reset intero piano settimanale
+  const executeClearWeek = async () => {
     if (!currentUser?.uid || totalPlannedMeals === 0) return;
-    const confirm = window.confirm(
-      "Sei sicuro di voler cancellare tutti i pasti pianificati per questa settimana?"
-    );
-    if (!confirm) return;
 
     try {
       await clearWeeklyMealPlan(currentUser.uid, currentWeekInfo.weekId);
@@ -439,6 +443,12 @@ export default function PianoSettimanalePage() {
     } catch (err) {
       console.error("Errore cancellazione piano settimanale:", err);
     }
+  };
+
+  // Richiesta Reset intero piano settimanale
+  const handleClearWeek = () => {
+    if (!currentUser?.uid || totalPlannedMeals === 0) return;
+    setConfirmAction("clear_week");
   };
 
   const selectedDayInfo = currentWeekInfo.days[selectedDayIndex] || currentWeekInfo.days[0];
@@ -614,8 +624,8 @@ export default function PianoSettimanalePage() {
         </div>
       </div>
 
-      {/* Tabs dei Giorni (Lunedì - Domenica) */}
-      <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-2 scrollbar-none scroll-smooth">
+      {/* Tabs dei Giorni (Lunedì - Domenica) — griglia 7 colonne senza tagli a 390px */}
+      <div className="grid grid-cols-7 gap-1 sm:gap-2 pb-1">
         {currentWeekInfo.days.map((day, idx) => {
           const isSelected = selectedDayIndex === idx && viewMode === "day";
           const dayPlan = weeklyPlan?.days?.[day.dateStr];
@@ -637,7 +647,7 @@ export default function PianoSettimanalePage() {
                 setSelectedDayIndex(idx);
                 setViewMode("day");
               }}
-              className={`flex-1 min-w-[50px] sm:min-w-[64px] px-1.5 sm:px-2.5 py-2 sm:py-2.5 rounded-2xl border text-center transition-all flex flex-col items-center gap-0.5 sm:gap-1 relative shrink-0 cursor-pointer ${
+              className={`min-w-0 px-1 sm:px-2.5 py-2 sm:py-2.5 rounded-2xl border text-center transition-all flex flex-col items-center gap-0.5 sm:gap-1 relative cursor-pointer ${
                 isSelected
                   ? "bg-primary text-primary-foreground border-primary shadow-sm ring-2 ring-primary/20"
                   : "bg-card border-border hover:bg-muted text-foreground"
@@ -935,6 +945,60 @@ export default function PianoSettimanalePage() {
           }}
         />
       )}
+      {/* Modale di Conferma In-App (sostituisce window.confirm su iOS/PWA) */}
+      <ModalDialog
+        isOpen={confirmAction !== null}
+        onClose={() => setConfirmAction(null)}
+        labelledBy={confirmDialogTitleId}
+        maxWidthClass="sm:max-w-sm"
+      >
+        <div className="p-5 space-y-4">
+          <div className="space-y-1.5">
+            <h1
+              id={confirmDialogTitleId}
+              className="text-base font-bold text-zinc-900 dark:text-zinc-100"
+            >
+              {confirmAction === "overwrite_ai_plan"
+                ? "Sostituire il piano settimanale?"
+                : "Svuotare il piano della settimana?"}
+            </h1>
+            <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+              {confirmAction === "overwrite_ai_plan"
+                ? "Hai già dei pasti pianificati in questa settimana. Confermando verranno sostituiti dal nuovo piano generato dall'IA anti-spreco."
+                : "Tutti i pasti pianificati per questa settimana verranno rimossi."}
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setConfirmAction(null)}
+              className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const action = confirmAction;
+                setConfirmAction(null);
+                if (action === "overwrite_ai_plan") {
+                  void executeGenerateAiWeeklyPlan();
+                } else if (action === "clear_week") {
+                  void executeClearWeek();
+                }
+              }}
+              className={`px-4 py-2 rounded-xl text-white text-xs font-bold shadow-xs transition-colors cursor-pointer ${
+                confirmAction === "clear_week"
+                  ? "bg-rose-600 hover:bg-rose-700"
+                  : "bg-emerald-600 hover:bg-emerald-700"
+              }`}
+            >
+              {confirmAction === "overwrite_ai_plan" ? "Genera e sostituisci" : "Svuota settimana"}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
     </div>
   );
 }

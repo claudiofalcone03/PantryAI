@@ -18,10 +18,12 @@ import {
   BookmarkCheck,
   Sparkles,
   CalendarDays,
+  X,
 } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { getExpiringProductsByPantry, getProductsByPantry } from "@/lib/firestore/products";
+import { getEffectiveExpiryDate } from "@/lib/firestore/pantries";
 import {
   getUserRecipes,
   getPantrySharedRecipes,
@@ -304,11 +306,10 @@ export default function RicettarioPage() {
           const available = products.filter((p) => p.productQuantity > 0);
 
           const mappedProducts: PantryContextProduct[] = available.map((p) => {
-            let expiryStr: string | undefined = undefined;
-            if (p.expiryDateProduct) {
-              const anyDate = p.expiryDateProduct as unknown as { toDate?: () => Date };
-              expiryStr = anyDate.toDate ? anyDate.toDate().toLocaleDateString("it-IT") : String(p.expiryDateProduct);
-            }
+            const effectiveExpiry = getEffectiveExpiryDate(p);
+            const expiryStr = effectiveExpiry
+              ? effectiveExpiry.toLocaleDateString("it-IT")
+              : undefined;
             return {
               name: p.productName,
               quantity: `${p.productQuantity} ${p.productUnitOfMeasure || ""}`.trim(),
@@ -391,6 +392,7 @@ export default function RicettarioPage() {
         },
         onError: (err) => {
           setLiveError(err);
+          setLiveStatus("disconnected");
         },
         onAudioLevel: (lvl) => {
           setAudioLevel(lvl);
@@ -919,6 +921,26 @@ export default function RicettarioPage() {
 
           {/* Barra Input & Azioni Rapide */}
           <div className="mt-3 pt-2">
+            {liveError && (
+              <div
+                role="alert"
+                className="mb-2.5 px-3.5 py-2.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/80 text-rose-800 dark:text-rose-200 text-xs flex items-start justify-between gap-2"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <span className="leading-snug break-words">{liveError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLiveError("")}
+                  aria-label="Chiudi avviso Chef Live"
+                  className="p-1 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-300 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {!isLiveActive && (
               <div className="flex flex-wrap items-center gap-2 mb-2.5">
                 {/* Tasto Dedicato Chef Vocale Live (AI Conversazionale) */}
@@ -1002,7 +1024,7 @@ export default function RicettarioPage() {
                       {liveError ? (
                         <span className="text-[11px] text-red-400 truncate flex items-center gap-1">
                           <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                          {liveError}
+                          Errore connessione
                         </span>
                       ) : liveStatus === "speaking" ? (
                         <span className="text-[11px] text-indigo-300 font-medium animate-pulse flex items-center gap-1.5">
@@ -1024,6 +1046,8 @@ export default function RicettarioPage() {
                             })}
                           </div>
                         </div>
+                      ) : liveStatus === "disconnected" ? (
+                        <span className="text-[11px] text-slate-400">Sessione disconnessa</span>
                       ) : (
                         <span className="text-[11px] text-amber-300">Connessione in corso...</span>
                       )}

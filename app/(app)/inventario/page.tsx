@@ -2,12 +2,12 @@
 
 import React, { useEffect, useState, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
-import { auth, db } from "@/lib/firebase";
-import { doc, getDoc, Timestamp } from "firebase/firestore";
-import { getProductsByPantry, updateProduct, freezeProduct, unfreezeProduct } from "@/lib/firestore/products";
+import { auth } from "@/lib/firebase";
+import { Timestamp } from "firebase/firestore";
+import { updateProduct, freezeProduct, unfreezeProduct } from "@/lib/firestore/products";
 import { addProductHistoryLog } from "@/lib/firestore/productHistory";
 import { type Product } from "@/types/firestore/productType";
-import { DEFAULT_PANTRY_CATEGORIES } from "@/types/firestore/pantryType";
+import { usePantryData } from "@/context/PantryDataContext";
 import { InventoryTopBar } from "@/components/layout/InventoryTopBar";
 import { ProductListItem } from "@/components/items/ProductListItem";
 import { ProductEditPopup } from "@/components/popups/ProductEditPopup";
@@ -39,36 +39,51 @@ import {
 } from "lucide-react";
 import { getEffectiveExpiryDate } from "@/lib/firestore/pantries";
 import type { DetectedProductItem } from "@/lib/genkit/types";
-import { saveCachedProducts, getCachedProducts, enqueueOfflineMutation } from "@/lib/offline/indexedDb";
+import { enqueueOfflineMutation } from "@/lib/offline/indexedDb";
 import { CATEGORY_FALLBACK_EMOJIS } from "@/lib/utils/foodIcons";
 
 export default function InventarioPage() {
-  const [loading, setLoading] = useState(true);
-  const [pantryName, setPantryName] = useState("");
-  const [pantryCategories, setPantryCategories] = useState<string[]>([]);
-  const [pantryCategoryIcons, setPantryCategoryIcons] = useState<Record<string, string>>({});
-  const [products, setProducts] = useState<Product[]>([]);
+  const {
+    userProfile,
+    currentPantryId,
+    pantryName,
+    pantryCategories,
+    pantryCategoryIcons,
+    products,
+    isLoadingProducts,
+    patchProductLocally,
+    updatePantryCategoriesLocally,
+    updatePantryCategoryIconsLocally,
+  } = usePantryData();
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("");
   const [showOnlyOpened, setShowOnlyOpened] = useState(false);
   const [showOnlyFrozen, setShowOnlyFrozen] = useState(false);
-  const [sortCriteria, setSortCriteria] = useState<SortCriteria>("none");
-  const [isSortFilterOpen, setIsSortFilterOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [sortOverride, setSortOverride] = useState<SortCriteria | null>(null);
+  const [savedSortLocal] = useState<SortCriteria>(() => {
+    if (typeof window === "undefined") return "none";
+    try {
+      return (localStorage.getItem(STORAGE_KEY_INVENTORY_SORT) as SortCriteria | null) ?? "none";
+    } catch {
+      return "none";
+    }
+  });
+  const sortCriteria: SortCriteria =
+    sortOverride ??
+    (userProfile?.inventorySortCriteria as SortCriteria | undefined) ??
+    savedSortLocal;
 
-  useEffect(() => {
+  const [isSortFilterOpen, setIsSortFilterOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
+    if (typeof window === "undefined") return "list";
     try {
       const saved = localStorage.getItem("inventory_view_mode");
-      if (saved === "list" || saved === "grid") {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setViewMode(saved);
-      }
-      const savedSort = localStorage.getItem(STORAGE_KEY_INVENTORY_SORT) as SortCriteria | null;
-      if (savedSort) {
-        setSortCriteria(savedSort);
-      }
-    } catch {}
-  }, []);
+      return saved === "grid" ? "grid" : "list";
+    } catch {
+      return "list";
+    }
+  });
   const [statusFilter, setStatusFilter] = useState<
     "all" | "available" | "low_stock" | "out_of_stock" | "frozen" | "expiring"
   >("all");
@@ -91,136 +106,54 @@ export default function InventarioPage() {
   const [scannedShelfLifeDays, setScannedShelfLifeDays] = useState<number | null>(null);
   const [scannedCarbonFootprint, setScannedCarbonFootprint] = useState<number | null>(null);
 
-  const [currentPantryId, setCurrentPantryId] = useState<string>("");
-  const [nowTimestamp, setNowTimestamp] = useState<number>(0);
+  const [nowTimestamp] = useState<number>(() => Date.now());
 
   // Stati per modali singleton a livello di pagina (ottimizzazione rendering)
   const [decreaseModalProduct, setDecreaseModalProduct] = useState<Product | null>(null);
   const [freezeModalProduct, setFreezeModalProduct] = useState<Product | null>(null);
-  const [isWasteTelemetryEnabled, setIsWasteTelemetryEnabled] = useState(true);
+  const [telemetryOverride, setTelemetryOverride] = useState<boolean | null>(null);
+  const [telemetryLocal] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return localStorage.getItem(STORAGE_KEY_FOOD_WASTE_TELEMETRY) !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const isWasteTelemetryEnabled =
+    telemetryOverride ??
+    (userProfile?.foodWasteTelemetryEnabled !== undefined && userProfile.foodWasteTelemetryEnabled !== null
+      ? Boolean(userProfile.foodWasteTelemetryEnabled)
+      : telemetryLocal);
 
-  // Sincronizza preferenza telemetria spreco alimentare
+  // Sincronizza preferenza telemetria e ordinamento da eventi locali
   useEffect(() => {
     if (typeof window === "undefined") return;
     const checkTelemetry = () => {
-      const stored = localStorage.getItem(STORAGE_KEY_FOOD_WASTE_TELEMETRY);
-      setIsWasteTelemetryEnabled(stored !== "false");
-    };
-    checkTelemetry();
-    window.addEventListener("food-waste-telemetry-changed", checkTelemetry);
-    window.addEventListener("storage", checkTelemetry);
-    return () => {
-      window.removeEventListener("food-waste-telemetry-changed", checkTelemetry);
-      window.removeEventListener("storage", checkTelemetry);
-    };
-  }, []);
-
-  const fetchInventoryData = React.useCallback(async () => {
-    if (!auth.currentUser) return;
-
-    try {
-      const userDoc = await getDoc(doc(db, "users", auth.currentUser.uid));
-      const userData = userDoc.data();
-      const pantryIdToFetch = userData?.userProfileCurrentPantryId;
-
-      if (userData?.inventorySortCriteria) {
-        const profileSort = userData.inventorySortCriteria as SortCriteria;
-        setSortCriteria(profileSort);
-        try {
-          localStorage.setItem(STORAGE_KEY_INVENTORY_SORT, profileSort);
-        } catch {}
-      }
-
-      if (!pantryIdToFetch) {
-        setLoading(false);
-        return;
-      }
-
-      setCurrentPantryId(pantryIdToFetch);
-
-      // Recupero nome dispensa e categorie
-      const pantryDoc = await getDoc(doc(db, "pantries", pantryIdToFetch));
-      if (pantryDoc.exists()) {
-        const data = pantryDoc.data();
-        setPantryName(data.pantryName || "Dispensa");
-        setPantryCategories(
-          data.pantryCategories && data.pantryCategories.length > 0
-            ? data.pantryCategories
-            : DEFAULT_PANTRY_CATEGORIES
-        );
-        setPantryCategoryIcons(data.pantryCategoryIcons || {});
-      }
-
-      // Caricamento prodotti (con supporto offline-first IndexedDB)
       try {
-        const fetchProducts = await getProductsByPantry(pantryIdToFetch);
-        setProducts(fetchProducts);
-        setNowTimestamp(Date.now());
-        // Salva in cache IndexedDB per l'uso offline
-        await saveCachedProducts(pantryIdToFetch, fetchProducts);
-
-        // Auto-assegnazione intelligente delle icone in background per prodotti sprovvisti
-        const hasMissingIcons = fetchProducts.some((p) => !p.productIcon || p.productIcon.trim() === "");
-        if (hasMissingIcons && typeof navigator !== "undefined" && navigator.onLine) {
-          import("@/lib/firestore/products").then(({ autoAssignIconsToPantryProducts }) => {
-            autoAssignIconsToPantryProducts(pantryIdToFetch)
-              .then((updatedCount) => {
-                if (updatedCount > 0) {
-                  getProductsByPantry(pantryIdToFetch).then((updated) => setProducts(updated));
-                }
-              })
-              .catch((e) => console.warn("Auto-assegnazione icone background:", e));
-          });
-        }
-      } catch (prodErr) {
-        console.warn("[PantryAI] Errore rete caricamento prodotti, tentativo da cache offline IndexedDB...", prodErr);
-        const cached = await getCachedProducts(pantryIdToFetch);
-        if (cached && cached.length > 0) {
-          setProducts(cached);
-          setNowTimestamp(Date.now());
-        }
-      }
-    } catch (error) {
-      console.error("Errore caricamento inventario:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let mounted = true;
-
-    const init = async () => {
-      if (mounted) {
-        await fetchInventoryData();
-      }
+        const stored = localStorage.getItem(STORAGE_KEY_FOOD_WASTE_TELEMETRY);
+        setTelemetryOverride(stored !== "false");
+      } catch {}
     };
-
-    init();
-
-    const handleUpdate = () => {
-      fetchInventoryData();
-    };
-    window.addEventListener("inventory-updated", handleUpdate);
-
     const handleSortUpdate = (e: Event) => {
       const customEvent = e as CustomEvent<{ sort: SortCriteria }>;
       if (customEvent.detail?.sort) {
-        setSortCriteria(customEvent.detail.sort);
+        setSortOverride(customEvent.detail.sort);
       }
     };
+    window.addEventListener("food-waste-telemetry-changed", checkTelemetry);
+    window.addEventListener("storage", checkTelemetry);
     window.addEventListener("inventory-sort-changed", handleSortUpdate);
-
     return () => {
-      mounted = false;
-      window.removeEventListener("inventory-updated", handleUpdate);
+      window.removeEventListener("food-waste-telemetry-changed", checkTelemetry);
+      window.removeEventListener("storage", checkTelemetry);
       window.removeEventListener("inventory-sort-changed", handleSortUpdate);
     };
-  }, [fetchInventoryData]);
+  }, []);
 
   // Salvataggio ordinamento preferito (profilo utente + locale)
-  const handleSelectSort = (newSort: SortCriteria) => {
-    setSortCriteria(newSort);
+  const handleSelectSort = useCallback((newSort: SortCriteria) => {
+    setSortOverride(newSort);
     if (auth.currentUser) {
       updateInventorySortPreference(auth.currentUser.uid, newSort).catch((err) =>
         console.warn("Errore salvataggio ordinamento nel profilo:", err)
@@ -230,15 +163,23 @@ export default function InventarioPage() {
         localStorage.setItem(STORAGE_KEY_INVENTORY_SORT, newSort);
       } catch {}
     }
-  };
+  }, []);
 
-  // Apertura popup modifica prodotto
-  const handleProductClick = (product: Product) => {
+  // Callback stabili per preservare React.memo su ProductListItem
+  const handleProductClick = useCallback((product: Product) => {
     setSelectedProduct(product);
     setPopUpOpen(true);
-  };
+  }, []);
 
-  // Handler per modali singleton Decremento e Congelamento a livello di pagina
+  const handleRequestDecrease = useCallback((product: Product) => {
+    setDecreaseModalProduct(product);
+  }, []);
+
+  const handleRequestFreeze = useCallback((product: Product) => {
+    setFreezeModalProduct(product);
+  }, []);
+
+  // Handler per modali singleton Decremento e Congelamento a livello di pagina (ottimistici)
   const handleResolveDecrease = async (e: React.MouseEvent, resolution: "consumed" | "wasted") => {
     e.stopPropagation();
     const product = decreaseModalProduct;
@@ -249,6 +190,8 @@ export default function InventarioPage() {
     const newQty = Math.max(0, currentQty - 1);
 
     setDecreaseModalProduct(null);
+    // Aggiornamento ottimistico immediato (azzera anche stato freezer/aperto/scadenza se newQty === 0)
+    patchProductLocally(productId, { productQuantity: newQty });
 
     try {
       if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -270,26 +213,26 @@ export default function InventarioPage() {
           const expCopy = new Date(eff);
           expCopy.setHours(0, 0, 0, 0);
           const diffDays = Math.ceil((expCopy.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-          if (diffDays <= 3) {
+          if (diffDays <= 3 && diffDays >= 0) {
             finalResolution = "rescued";
           }
         }
 
         const targetPantryId = product.productPantryId || currentPantryId;
         if (targetPantryId) {
-          await addProductHistoryLog(targetPantryId, {
+          addProductHistoryLog(targetPantryId, {
             productId: productId,
             productName: product.productName,
             productCategory: product.productCategory ?? "",
             carbonFootprint: product.carbonFootprint ?? 0,
             quantityHistory: 1,
             resolution: finalResolution,
-          });
+          }).catch((logErr) => console.warn("Errore salvataggio storico:", logErr));
         }
       }
-      fetchInventoryData();
     } catch (err) {
       console.error("Errore decremento quantità:", err);
+      patchProductLocally(productId, { productQuantity: currentQty });
     }
   };
 
@@ -299,10 +242,17 @@ export default function InventarioPage() {
     const productId = product.productId;
     setFreezeModalProduct(null);
 
+    const now = new Date();
+    const frozenExpiry = customDate || new Date(now.getFullYear(), now.getMonth() + months, now.getDate());
+    patchProductLocally(productId, {
+      isFrozen: true,
+      productFrozenAt: Timestamp.fromDate(now),
+      productFrozenExpiryAt: Timestamp.fromDate(frozenExpiry),
+      frozenMonthsDuration: months,
+    });
+
     try {
       if (typeof navigator !== "undefined" && !navigator.onLine) {
-        const now = new Date();
-        const frozenExpiry = customDate || new Date(now.getFullYear(), now.getMonth() + months, now.getDate());
         await enqueueOfflineMutation({
           type: "FREEZE_PRODUCT",
           pantryId: product.productPantryId || currentPantryId,
@@ -321,7 +271,6 @@ export default function InventarioPage() {
       } else {
         await freezeProduct(productId, months, customDate);
       }
-      fetchInventoryData();
     } catch (err) {
       console.error("Errore congelamento prodotto:", err);
     }
@@ -333,10 +282,29 @@ export default function InventarioPage() {
     const productId = product.productId;
     setFreezeModalProduct(null);
 
+    const now = new Date();
+    if (mode === "consume_soon") {
+      const openedExpiry = new Date(now.getTime() + hours * 60 * 60 * 1000);
+      patchProductLocally(productId, {
+        isFrozen: false,
+        productOpenedAt: Timestamp.fromDate(now),
+        productOpenedExpiryAt: Timestamp.fromDate(openedExpiry),
+        shelfLifeDays: Math.ceil(hours / 24),
+        productFrozenExpiryAt: null,
+      });
+    } else {
+      patchProductLocally(productId, {
+        isFrozen: false,
+        expiryDateProduct: product.originalExpiryDateBeforeFreeze || product.expiryDateProduct || null,
+        productFrozenAt: null,
+        productFrozenExpiryAt: null,
+        originalExpiryDateBeforeFreeze: null,
+      });
+    }
+
     try {
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         if (mode === "consume_soon") {
-          const now = new Date();
           const openedExpiry = new Date(now.getTime() + hours * 60 * 60 * 1000);
           await enqueueOfflineMutation({
             type: "UNFREEZE_PRODUCT",
@@ -368,7 +336,6 @@ export default function InventarioPage() {
       } else {
         await unfreezeProduct(productId, mode, hours);
       }
-      fetchInventoryData();
     } catch (err) {
       console.error("Errore scongelamento prodotto:", err);
     }
@@ -385,9 +352,9 @@ export default function InventarioPage() {
     return map;
   }, [products]);
 
-  // Conteggio prodotti congelati nel freezer
+  // Conteggio prodotti congelati nel freezer (solo con quantità > 0)
   const frozenCount = React.useMemo(() => {
-    return products.filter((p) => Boolean(p.isFrozen)).length;
+    return products.filter((p) => (p.productQuantity || 0) > 0 && Boolean(p.isFrozen)).length;
   }, [products]);
 
   // Conteggi aggregati per filtri di stato
@@ -403,9 +370,9 @@ export default function InventarioPage() {
       if (qty > 0) available++;
       if (qty > 0 && qty <= 2) lowStock++;
       if (qty <= 0) outOfStock++;
-      if (p.isFrozen) frozen++;
+      if (qty > 0 && p.isFrozen) frozen++;
 
-      if (nowTimestamp !== 0) {
+      if (qty > 0 && nowTimestamp !== 0) {
         const eff = getEffectiveExpiryDate(p);
         if (eff) {
           const diffDays = (eff.getTime() - nowTimestamp) / (1000 * 60 * 60 * 24);
@@ -419,21 +386,22 @@ export default function InventarioPage() {
 
   // Ricerca e filtri avanzati memoizzati
   const filteredProducts = useMemo(() => {
+    const qLower = searchQuery.toLowerCase();
     return products.filter((p) => {
-      const matchesSearch = p.productName.toLowerCase().includes(searchQuery.toLowerCase());
+      const qty = p.productQuantity || 0;
+      const matchesSearch = p.productName.toLowerCase().includes(qLower);
       const matchesCategory = selectedCategory === "" || p.productCategory === selectedCategory;
-      const matchesOpened = showOnlyOpened ? !!p.productOpenedAt : true;
-      const matchesFrozen = showOnlyFrozen ? Boolean(p.isFrozen) : true;
+      const matchesOpened = showOnlyOpened ? qty > 0 && Boolean(p.productOpenedAt) : true;
+      const matchesFrozen = showOnlyFrozen ? qty > 0 && Boolean(p.isFrozen) : true;
 
       const matchesStatus = (() => {
         if (statusFilter === "all") return true;
-        const qty = p.productQuantity || 0;
         if (statusFilter === "available") return qty > 0;
         if (statusFilter === "low_stock") return qty > 0 && qty <= 2;
         if (statusFilter === "out_of_stock") return qty <= 0;
-        if (statusFilter === "frozen") return Boolean(p.isFrozen);
+        if (statusFilter === "frozen") return qty > 0 && Boolean(p.isFrozen);
         if (statusFilter === "expiring") {
-          if (nowTimestamp === 0) return false;
+          if (qty <= 0 || nowTimestamp === 0) return false;
           const eff = getEffectiveExpiryDate(p);
           if (!eff) return false;
           const diffDays = (eff.getTime() - nowTimestamp) / (1000 * 60 * 60 * 24);
@@ -498,11 +466,11 @@ export default function InventarioPage() {
     });
   }, [filteredProducts, sortCriteria]);
 
-  if (loading) {
+  if (isLoadingProducts && products.length === 0) {
     return (
       <div className="flex flex-col min-h-screen bg-zinc-50 dark:bg-zinc-950">
         <div className="md:hidden">
-          <InventoryTopBar pantryName="Caricamento..." />
+          <InventoryTopBar pantryName={pantryName || "Dispensa"} />
         </div>
         <main className="flex-1 p-3 sm:p-6 w-full max-w-6xl mx-auto flex flex-col gap-4">
           <div className="hidden md:flex items-center justify-between pb-2">
@@ -550,7 +518,8 @@ export default function InventarioPage() {
       {/* Mobile TopBar (nascosta su desktop >= md) */}
       <div className="md:hidden shrink-0">
         <InventoryTopBar
-          pantryName={pantryName || "Nessuna dispensa selezionata"}
+          pantryName={pantryName || "Dispensa"}
+          totalItemsCount={products.length}
           onAddProduct={() => {
             setScannedProductName("");
             setScannedCategory("");
@@ -675,18 +644,20 @@ export default function InventarioPage() {
         <div className="w-full max-w-6xl mx-auto flex flex-col gap-3">
           {/* Barra di ricerca con filtri rapidi su mobile */}
           <div className="flex items-center gap-2">
-            <div className="relative flex-1">
+            <search className="relative flex-1">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                 <Search className="h-5 w-5 text-zinc-400" />
-            </div>
-            <input
-              type="text"
-              className="block w-full pl-10 pr-3 py-2.5 sm:py-3 border border-zinc-200 dark:border-zinc-800 rounded-2xl leading-5 bg-white dark:bg-zinc-900 placeholder-zinc-400 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm transition-colors shadow-2xs"
-              placeholder="Cerca prodotti per nome..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
+              </div>
+              <input
+                type="search"
+                enterKeyHint="search"
+                aria-label="Cerca prodotti per nome"
+                className="block w-full pl-10 pr-3 py-2.5 sm:py-3 border border-zinc-200 dark:border-zinc-800 rounded-2xl leading-5 bg-white dark:bg-zinc-900 placeholder-zinc-400 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm transition-colors shadow-2xs"
+                placeholder="Cerca prodotti per nome..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </search>
 
           {/* Filtri rapidi visibili SOLO su mobile */}
           <div className="flex items-center gap-1.5 md:hidden">
@@ -857,29 +828,29 @@ export default function InventarioPage() {
             </div>
           ) : viewMode === "list" ? (
             <div className="flex flex-col gap-2.5 max-w-4xl mx-auto w-full pb-24">
-              {sortedProducts.map((product) => (
+              {sortedProducts.map((product, index) => (
                 <ProductListItem
                   key={product.productId}
                   product={product}
-                  onClick={() => handleProductClick(product)}
-                  onProductUpdated={fetchInventoryData}
+                  index={index}
+                  onSelectProduct={handleProductClick}
                   isWasteTelemetryEnabled={isWasteTelemetryEnabled}
-                  onRequestDecrease={(p) => setDecreaseModalProduct(p)}
-                  onRequestFreeze={(p) => setFreezeModalProduct(p)}
+                  onRequestDecrease={handleRequestDecrease}
+                  onRequestFreeze={handleRequestFreeze}
                 />
               ))}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3.5 pb-24">
-              {sortedProducts.map((product) => (
+              {sortedProducts.map((product, index) => (
                 <ProductListItem
                   key={product.productId}
                   product={product}
-                  onClick={() => handleProductClick(product)}
-                  onProductUpdated={fetchInventoryData}
+                  index={index}
+                  onSelectProduct={handleProductClick}
                   isWasteTelemetryEnabled={isWasteTelemetryEnabled}
-                  onRequestDecrease={(p) => setDecreaseModalProduct(p)}
-                  onRequestFreeze={(p) => setFreezeModalProduct(p)}
+                  onRequestDecrease={handleRequestDecrease}
+                  onRequestFreeze={handleRequestFreeze}
                 />
               ))}
             </div>
@@ -891,7 +862,6 @@ export default function InventarioPage() {
         isOpen={isPopUpOpen}
         onClose={() => setPopUpOpen(false)}
         product={selectedProduct}
-        onProductUpdated={fetchInventoryData}
         pantryCategories={pantryCategories}
       />
 
@@ -903,7 +873,6 @@ export default function InventarioPage() {
           setProductQueue([]);
         }}
         pantryId={currentPantryId}
-        onProductAdded={fetchInventoryData}
         pantryCategories={pantryCategories}
         initialName={scannedProductName}
         initialCategory={scannedCategory}
@@ -914,7 +883,6 @@ export default function InventarioPage() {
         onQueueFinished={() => {
           setAddPopUpOpen(false);
           setProductQueue([]);
-          fetchInventoryData();
         }}
       />
 
@@ -977,10 +945,10 @@ export default function InventarioPage() {
         currentCategories={pantryCategories}
         currentCategoryIcons={pantryCategoryIcons}
         onCategoriesUpdated={(newCats) => {
-          setPantryCategories(newCats);
+          updatePantryCategoriesLocally(newCats);
         }}
         onCategoryIconsUpdated={(newIcons) => {
-          setPantryCategoryIcons(newIcons);
+          updatePantryCategoryIconsLocally(newIcons);
         }}
       />
 

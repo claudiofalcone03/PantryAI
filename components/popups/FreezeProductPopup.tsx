@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
-import { Snowflake, X, Clock, Calendar, Check, AlertCircle, ArrowRight } from "lucide-react";
+import React, { useId, useState } from "react";
+import { Snowflake, X, Calendar, Check } from "lucide-react";
 import type { Product } from "@/types/firestore/productType";
+import { ModalDialog } from "@/components/ui/ModalDialog";
 
 interface FreezeProductPopupProps {
   isOpen: boolean;
@@ -31,8 +32,7 @@ export function FreezeProductPopup({
   const [consumeHours, setConsumeHours] = useState<number>(48);
 
   const [loading, setLoading] = useState<boolean>(false);
-
-  if (!isOpen) return null;
+  const titleId = useId();
 
   // Calcolo data stimata congelamento
   const estimatedDate = new Date();
@@ -52,8 +52,9 @@ export function FreezeProductPopup({
       }
       await onConfirmFreeze(selectedMonths, customDate);
       onClose();
-    } catch (err: any) {
-      alert("Errore congelamento: " + (err.message || err));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      alert("Errore congelamento: " + msg);
     } finally {
       setLoading(false);
     }
@@ -64,18 +65,18 @@ export function FreezeProductPopup({
     try {
       await onConfirmUnfreeze(unfreezeMode, consumeHours);
       onClose();
-    } catch (err: any) {
-      alert("Errore scongelamento: " + (err.message || err));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      alert("Errore scongelamento: " + msg);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-zinc-900 w-full max-w-md max-h-[90vh] flex flex-col rounded-3xl border border-gray-200 dark:border-zinc-800 shadow-2xl overflow-hidden">
+    <ModalDialog isOpen={isOpen} onClose={onClose} labelledBy={titleId} maxWidthClass="sm:max-w-md">
         {/* Header */}
-        <div className="p-5 border-b border-gray-100 dark:border-zinc-800 flex items-center justify-between shrink-0">
+        <div className="p-4 sm:p-5 border-b border-gray-100 dark:border-zinc-800 flex items-center justify-between shrink-0">
           <div className="flex items-center space-x-3">
             <div className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
               isAlreadyFrozen
@@ -85,18 +86,20 @@ export function FreezeProductPopup({
               <Snowflake className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-gray-900 dark:text-white text-base">
+              <h2 id={titleId} className="font-bold text-gray-900 dark:text-white text-base">
                 {isAlreadyFrozen ? "Scongela Alimento" : "Conserva nel Freezer"}
-              </h3>
+              </h2>
               <p className="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[220px]">
                 {product.productName}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             disabled={loading}
-            className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-xl hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"
+            aria-label="Chiudi"
+            className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-xl hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -278,7 +281,6 @@ export function FreezeProductPopup({
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

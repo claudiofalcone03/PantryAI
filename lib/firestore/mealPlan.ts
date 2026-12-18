@@ -114,6 +114,31 @@ export async function getWeeklyMealPlan(
 }
 
 /**
+ * Rimuove ricorsivamente chiavi con valore `undefined` (non supportate da Firestore setDoc).
+ * Preserva valori `null`, primitive, array, Date e FieldValue/Timestamp.
+ */
+function stripUndefinedDeep<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) {
+    return value;
+  }
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v !== undefined) {
+      cleaned[k] = stripUndefinedDeep(v);
+    }
+  }
+  return cleaned as T;
+}
+
+/**
  * Assegna o elimina un pasto in uno slot della settimana
  */
 export async function saveMealSlot(
@@ -159,13 +184,13 @@ export async function saveMealSlot(
     };
   }
 
-  // Assegna o cancella lo slot
-  planData.days[dateStr].slots[slotType] = item;
+  // Assegna o cancella lo slot (sanitizzato da eventuali campi `undefined`)
+  planData.days[dateStr].slots[slotType] = item ? stripUndefinedDeep(item) : null;
 
   await setDoc(
     planRef,
     {
-      ...planData,
+      ...stripUndefinedDeep(planData),
       updatedAt: serverTimestamp(),
     },
     { merge: true }
@@ -185,7 +210,7 @@ export async function saveFullWeeklyMealPlan(
   await setDoc(
     planRef,
     {
-      ...weekPlan,
+      ...stripUndefinedDeep(weekPlan),
       updatedAt: serverTimestamp(),
     },
     { merge: true }

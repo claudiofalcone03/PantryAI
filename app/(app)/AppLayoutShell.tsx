@@ -1,30 +1,46 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import { DownNavbar } from "@/components/layout/DownNavbar";
 import { DesktopSidebar } from "@/components/layout/DesktopSidebar";
 import { GlobalVoiceFab } from "@/components/voice/GlobalVoiceFab";
-import { AssistantChatModal } from "@/components/assistant/AssistantChatModal";
 import { OfflineBanner } from "@/components/offline/OfflineBanner";
 import { useAssistant } from "@/context/AssistantContext";
 
+const AssistantChatModal = dynamic(
+  () => import("@/components/assistant/AssistantChatModal").then((mod) => mod.AssistantChatModal),
+  { ssr: false }
+);
+
+function subscribeDesktop(callback: () => void) {
+  if (typeof window === "undefined") return () => {};
+  const mql = window.matchMedia("(min-width: 768px)");
+  mql.addEventListener("change", callback);
+  return () => mql.removeEventListener("change", callback);
+}
+
+function getDesktopSnapshot() {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia("(min-width: 768px)").matches;
+}
+
+function getServerDesktopSnapshot() {
+  return false;
+}
+
 export function AppLayoutShell({ children }: { children: React.ReactNode }) {
   const { isAssistantOpen, closeAssistant } = useAssistant();
-  const [isDesktop, setIsDesktop] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mql = window.matchMedia("(min-width: 768px)");
-    setIsDesktop(mql.matches);
-    const handler = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-    mql.addEventListener("change", handler);
-    return () => mql.removeEventListener("change", handler);
-  }, []);
+  const isDesktop = useSyncExternalStore(
+    subscribeDesktop,
+    getDesktopSnapshot,
+    getServerDesktopSnapshot
+  );
 
   return (
     <div className="flex min-h-screen md:h-screen md:max-h-screen md:overflow-hidden bg-zinc-50 dark:bg-zinc-950">
-      {/* Sidebar fissa a sinistra per Desktop */}
-      <DesktopSidebar />
+      {/* Sidebar montata SOLO su Desktop per azzerare overhead su iPhone */}
+      {isDesktop && <DesktopSidebar />}
 
       {/* Area Contenuto Principale: su desktop è h-screen flex flex-col overflow-hidden */}
       <div
@@ -34,18 +50,16 @@ export function AppLayoutShell({ children }: { children: React.ReactNode }) {
         <OfflineBanner />
         {children}
 
-        {/* Pulsante assistente vocale flottante attivo SOLO su mobile */}
-        <div className="md:hidden">
-          <GlobalVoiceFab />
-        </div>
-
-        {/* Barra di navigazione inferiore attiva solo su mobile */}
-        <div className="md:hidden">
-          <DownNavbar />
-        </div>
+        {/* Componenti mobile montati SOLO su mobile */}
+        {!isDesktop && (
+          <>
+            <GlobalVoiceFab />
+            <DownNavbar />
+          </>
+        )}
       </div>
 
-      {/* Assistente AI: evita istanze duplicate simultanee desktop e mobile per prevenire listener snapshot doppi */}
+      {/* Assistente AI caricato dinamicamente solo quando aperto */}
       {isAssistantOpen && (
         isDesktop ? (
           <aside

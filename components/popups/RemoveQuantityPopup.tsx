@@ -1,55 +1,70 @@
 "use client";
 
-import React from "react";
+import React, { useId } from "react";
+import { Utensils, Trash2 } from "lucide-react";
+import { ModalDialog } from "@/components/ui/ModalDialog";
 
 interface DecreaseQuantityPopupProps {
   isOpen: boolean;
-  onClose: (e: React.MouseEvent) => void;
+  onClose: (e?: React.MouseEvent) => void;
   productName: string;
-  onResolve: (e: React.MouseEvent, resolution: 'consumed' | 'wasted') => void;
+  onResolve: (e: React.MouseEvent, resolution: "consumed" | "wasted") => void;
 }
 
-export function RemoveQuantityPopup({ isOpen, onClose, productName, onResolve }: DecreaseQuantityPopupProps) {
-  if (!isOpen) return null;
+export function RemoveQuantityPopup({
+  isOpen,
+  onClose,
+  productName,
+  onResolve,
+}: DecreaseQuantityPopupProps) {
+  const titleId = useId();
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-in fade-in duration-200"
-      onClick={onClose}
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={() => onClose()}
+      labelledBy={titleId}
+      maxWidthClass="sm:max-w-sm"
     >
-      <div
-        className="bg-white dark:bg-zinc-900 w-full max-w-sm rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 border border-zinc-200 dark:border-zinc-800 p-6 flex flex-col gap-4 text-center"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="p-5 sm:p-6 flex flex-col gap-4 text-center">
         <div>
-          <h3 className="text-xl font-bold text-zinc-900 dark:text-zinc-100 mb-1">Conferma azione</h3>
+          <h2 id={titleId} className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mb-1">
+            Come hai usato questo prodotto?
+          </h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Stai rimuovendo un&apos;unità di <strong>{productName}</strong>.
+            Stai rimuovendo 1 unità di <strong className="text-zinc-800 dark:text-zinc-200">{productName}</strong>.
           </p>
         </div>
 
-        <div className="flex flex-col gap-3 mt-2">
+        <div className="flex flex-col gap-2.5 mt-1">
           <button
-            onClick={(e) => onResolve(e, 'consumed')}
-            className="w-full px-4 py-3 text-sm font-bold bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/40 dark:text-green-400 rounded-xl transition-colors flex items-center justify-center gap-2"
+            type="button"
+            onClick={(e) => onResolve(e, "consumed")}
+            className="w-full min-h-[48px] px-4 py-3 text-sm font-bold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60 border border-emerald-200/80 dark:border-emerald-800/60 rounded-2xl transition-all active:scale-98 flex items-center justify-center gap-2.5 touch-manipulation cursor-pointer"
           >
-            <span className="text-xl"></span> Mangiato
-          </button>
-          <button
-            onClick={(e) => onResolve(e, 'wasted')}
-            className="w-full px-4 py-3 text-sm font-bold bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/40 dark:text-red-400 rounded-xl transition-colors flex items-center justify-center gap-2"
-          >
-            <span className="text-xl"></span> Buttato
+            <Utensils className="w-4.5 h-4.5" />
+            <span>Mangiato / Consumato</span>
           </button>
 
           <button
-            onClick={onClose}
-            className="w-full px-4 py-2 mt-2 text-sm font-medium text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-xl transition-colors"
+            type="button"
+            onClick={(e) => onResolve(e, "wasted")}
+            className="w-full min-h-[48px] px-4 py-3 text-sm font-bold bg-rose-100 text-rose-700 hover:bg-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/50 border border-rose-200/80 dark:border-rose-800/60 rounded-2xl transition-all active:scale-98 flex items-center justify-center gap-2.5 touch-manipulation cursor-pointer"
+          >
+            <Trash2 className="w-4.5 h-4.5" />
+            <span>Buttato / Scaduto</span>
+          </button>
+
+          <button
+            type="button"
+            autoFocus
+            onClick={(e) => onClose(e)}
+            className="w-full min-h-[44px] px-4 py-2.5 mt-1 text-sm font-medium text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800 rounded-2xl transition-colors touch-manipulation cursor-pointer"
           >
             Annulla
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

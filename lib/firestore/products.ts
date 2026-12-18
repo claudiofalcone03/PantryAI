@@ -1,7 +1,54 @@
 import { db } from "../firebase";
-import { collection, doc, setDoc, getDocs, query, where, deleteDoc, updateDoc, serverTimestamp, Timestamp } from "firebase/firestore";
+import { collection, doc, setDoc, getDocs, query, where, deleteDoc, updateDoc, writeBatch, serverTimestamp, Timestamp } from "firebase/firestore";
 import type { Product } from "../../types/firestore/productType";
 import { withClientPerformanceTracking } from '@/lib/performance-logger.client';
+
+/**
+ * Campi da azzerare sempre quando un prodotto raggiunge quantità 0 (Terminato).
+ * Preserva shelfLifeDays per futuri riacquisti.
+ */
+export const ZERO_QUANTITY_RESET_FIELDS = {
+  productQuantity: 0,
+  expiryDateProduct: null,
+  productOpenedAt: null,
+  productOpenedExpiryAt: null,
+  isOpened: false,
+  isFrozen: false,
+  productFrozenAt: null,
+  productFrozenExpiryAt: null,
+  frozenMonthsDuration: null,
+  originalExpiryDateBeforeFreeze: null,
+} as const;
+
+export function hasStaleZeroQuantityState(prod: Product): boolean {
+  if (prod.productQuantity !== undefined && prod.productQuantity > 0) return false;
+  return Boolean(
+    prod.expiryDateProduct ||
+    prod.productOpenedAt ||
+    prod.productOpenedExpiryAt ||
+    prod.isFrozen ||
+    prod.productFrozenAt ||
+    prod.productFrozenExpiryAt ||
+    prod.originalExpiryDateBeforeFreeze ||
+    (prod as Product & { isOpened?: boolean }).isOpened
+  );
+}
+
+export function sanitizeZeroQuantityProduct(prod: Product): Product {
+  if (prod.productQuantity !== undefined && prod.productQuantity > 0) return prod;
+  return {
+    ...prod,
+    productQuantity: 0,
+    expiryDateProduct: null,
+    productOpenedAt: null,
+    productOpenedExpiryAt: null,
+    isFrozen: false,
+    productFrozenAt: null,
+    productFrozenExpiryAt: null,
+    frozenMonthsDuration: null,
+    originalExpiryDateBeforeFreeze: null,
+  };
+}
 
 
 
@@ -14,44 +61,34 @@ export async function getProductsByPantry(pantryId: string): Promise<Product[]> 
 
     const querySnapshot = await getDocs(q);
     const products: Product[] = [];
-    const zeroQtyExpiredDocsToClean: string[] = [];
+    const zeroQtyDocsToClean: string[] = [];
 
     querySnapshot.forEach((docSnap) => {
       const data = docSnap.data() as Product;
-      const prod: Product = {
+      let prod: Product = {
         productId: docSnap.id,
         ...data,
       };
 
-      // Se la quantità si è ridotta a zero e ha ancora una data di scadenza, rimuovila
-      if (
-        (prod.productQuantity === undefined || prod.productQuantity <= 0) &&
-        (prod.expiryDateProduct || prod.productOpenedExpiryAt || prod.productFrozenExpiryAt)
-      ) {
-        prod.productQuantity = 0;
-        prod.expiryDateProduct = null;
-        prod.productOpenedExpiryAt = null;
-        prod.productFrozenExpiryAt = null;
-        prod.originalExpiryDateBeforeFreeze = null;
-        zeroQtyExpiredDocsToClean.push(docSnap.id);
+      // Se la quantità è zero ma residuano scadenze, stato congelato o stato aperto, pulisci tutto
+      if (hasStaleZeroQuantityState(prod)) {
+        prod = sanitizeZeroQuantityProduct(prod);
+        zeroQtyDocsToClean.push(docSnap.id);
       }
 
       products.push(prod);
     });
 
-    // Pulisci in background su Firestore i documenti con quantità zero che avevano ancora una data di scadenza
-    if (zeroQtyExpiredDocsToClean.length > 0 && typeof window !== "undefined") {
+    // Pulisci in background su Firestore i documenti con quantità zero che avevano stati residui
+    if (zeroQtyDocsToClean.length > 0 && typeof window !== "undefined") {
       Promise.allSettled(
-        zeroQtyExpiredDocsToClean.map((id) =>
+        zeroQtyDocsToClean.map((id) =>
           updateDoc(doc(db, "products", id), {
-            expiryDateProduct: null,
-            productOpenedExpiryAt: null,
-            productFrozenExpiryAt: null,
-            originalExpiryDateBeforeFreeze: null,
+            ...ZERO_QUANTITY_RESET_FIELDS,
             productUpdatedAt: serverTimestamp(),
           })
         )
-      ).catch((err) => console.warn("[PantryAI] Errore pulizia scadenza quantità zero:", err));
+      ).catch((err) => console.warn("[PantryAI] Errore pulizia stato quantità zero:", err));
     }
 
     return products;
@@ -68,11 +105,24 @@ export async function addProduct(
 
     const newProduct: Product = {
       ...productData,
-      productQuantity: isZeroQuantity ? 0 : productData.productQuantity,
-      // Se la quantità iniziale è zero, rimuovi la data di scadenza
-      expiryDateProduct: isZeroQuantity ? null : (productData.expiryDateProduct || null),
-      productOpenedExpiryAt: isZeroQuantity ? null : (productData.productOpenedExpiryAt || null),
-      productFrozenExpiryAt: isZeroQuantity ? null : (productData.productFrozenExpiryAt || null),
+      ...(isZeroQuantity
+        ? {
+            productQuantity: 0,
+            expiryDateProduct: null,
+            productOpenedAt: null,
+            productOpenedExpiryAt: null,
+            isFrozen: false,
+            productFrozenAt: null,
+            productFrozenExpiryAt: null,
+            frozenMonthsDuration: null,
+            originalExpiryDateBeforeFreeze: null,
+          }
+        : {
+            productQuantity: productData.productQuantity,
+            expiryDateProduct: productData.expiryDateProduct || null,
+            productOpenedExpiryAt: productData.productOpenedExpiryAt || null,
+            productFrozenExpiryAt: productData.productFrozenExpiryAt || null,
+          }),
       productId: productRef.id,
       productCreatedAt: serverTimestamp() as Timestamp,
     };
@@ -90,18 +140,14 @@ export async function updateProduct(
   return withClientPerformanceTracking('db-latency', 'updateProduct', async () => {
     const productRef = doc(db, "products", productId);
 
-    const updatedData: Record<string, any> = {
+    const updatedData: Record<string, unknown> = {
       ...productData,
       productUpdatedAt: serverTimestamp(),
     };
 
-    // Quando la quantità si riduce a zero, rimuovi la data di scadenza
+    // Quando la quantità si riduce a zero, azzera scadenze, stato congelato e stato aperto
     if (productData.productQuantity !== undefined && productData.productQuantity <= 0) {
-      updatedData.productQuantity = 0;
-      updatedData.expiryDateProduct = null;
-      updatedData.productOpenedExpiryAt = null;
-      updatedData.productFrozenExpiryAt = null;
-      updatedData.originalExpiryDateBeforeFreeze = null;
+      Object.assign(updatedData, ZERO_QUANTITY_RESET_FIELDS);
     }
 
     await updateDoc(productRef, updatedData);
@@ -327,11 +373,15 @@ export async function consumeProduct(
 
 /**
  * Assegna automaticamente l'icona/emoji migliore a tutti i prodotti di una dispensa
- * che non hanno ancora un'icona personalizzata definita.
+ * che non hanno ancora un'icona personalizzata definita (in un singolo writeBatch).
  */
-export async function autoAssignIconsToPantryProducts(pantryId: string): Promise<number> {
+export async function autoAssignIconsToPantryProducts(
+  pantryId: string,
+  existingProducts?: Product[]
+): Promise<number> {
   const { getFoodIcon } = await import("@/lib/utils/foodIcons");
-  const products = await getProductsByPantry(pantryId);
+  const products = existingProducts ?? (await getProductsByPantry(pantryId));
+  const batch = writeBatch(db);
   let updatedCount = 0;
 
   for (const prod of products) {
@@ -339,10 +389,17 @@ export async function autoAssignIconsToPantryProducts(pantryId: string): Promise
     if (!prod.productIcon || prod.productIcon.trim() === "") {
       const resolvedIcon = getFoodIcon(prod.productName, prod.productCategory);
       if (resolvedIcon && resolvedIcon !== "🍽️") {
-        await updateProduct(prod.productId, { productIcon: resolvedIcon });
+        batch.update(doc(db, "products", prod.productId), {
+          productIcon: resolvedIcon,
+          productUpdatedAt: serverTimestamp(),
+        });
         updatedCount++;
       }
     }
+  }
+
+  if (updatedCount > 0) {
+    await batch.commit();
   }
 
   return updatedCount;

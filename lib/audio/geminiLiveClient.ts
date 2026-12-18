@@ -62,6 +62,9 @@ export class GeminiLiveClient {
   private silenceGain: GainNode | null = null;
   private scriptProcessor: ScriptProcessorNode | null = null;
   private speechRec: SpeechRecognitionInstance | null = null;
+  private speechRecDisabled = false;
+  private speechRecRetryCount = 0;
+  private speechRecRestartTimer: ReturnType<typeof setTimeout> | null = null;
   // Riproduzione Audio Web Audio Timeline & Barge-in immediato (come Google Gemini)
   private activeSources: AudioBufferSourceNode[] = [];
   private isPlayingOutput = false;
@@ -93,6 +96,8 @@ export class GeminiLiveClient {
       return;
     }
 
+    this.speechRecDisabled = false;
+    this.speechRecRetryCount = 0;
     this.updateStatus("connecting");
 
     try {
@@ -439,6 +444,7 @@ export class GeminiLiveClient {
         }
 
         // 3. QUANDO LO CHEF NON PARLA (sta parlando l'utente reale a voce):
+        this.speechRecRetryCount = 0;
         // Trascrizione continua man mano che l'utente parla (interim)
         if (candidateInterim) {
           this.callbacks.onTranscript?.(candidateInterim, "user", true);
@@ -453,17 +459,59 @@ export class GeminiLiveClient {
       };
 
       recognition.onerror = (e: SpeechRecognitionErrorEventLike) => {
-        if (e.error !== "no-speech" && e.error !== "aborted") {
+        if (e.error === "no-speech" || e.error === "aborted") {
+          return;
+        }
+        const fatalErrors = new Set([
+          "network",
+          "not-allowed",
+          "service-not-allowed",
+          "audio-capture",
+          "language-not-supported",
+        ]);
+        if (fatalErrors.has(e.error)) {
+          this.speechRecDisabled = true;
+          console.warn(
+            `SpeechRecognition locale disabilitata (${e.error}): lo streaming audio PCM verso Gemini Live resta attivo.`
+          );
+        } else {
           console.warn("SpeechRecognition warning:", e.error);
         }
       };
 
       recognition.onend = () => {
-        if (this.status !== "disconnected" && !this.isMuted && this.ws?.readyState === WebSocket.OPEN) {
-          try {
-            recognition.start();
-          } catch {}
+        if (
+          this.speechRecDisabled ||
+          this.status === "disconnected" ||
+          this.isMuted ||
+          this.ws?.readyState !== WebSocket.OPEN
+        ) {
+          return;
         }
+        if (this.speechRecRetryCount >= 3) {
+          this.speechRecDisabled = true;
+          return;
+        }
+        this.speechRecRetryCount += 1;
+        if (this.speechRecRestartTimer) {
+          clearTimeout(this.speechRecRestartTimer);
+        }
+        this.speechRecRestartTimer = setTimeout(() => {
+          this.speechRecRestartTimer = null;
+          if (
+            !this.speechRecDisabled &&
+            this.status !== "disconnected" &&
+            !this.isMuted &&
+            this.ws?.readyState === WebSocket.OPEN &&
+            this.speechRec === recognition
+          ) {
+            try {
+              recognition.start();
+            } catch {
+              this.speechRecDisabled = true;
+            }
+          }
+        }, 600);
       };
 
       recognition.start();
@@ -656,7 +704,14 @@ export class GeminiLiveClient {
 
     this.triggerBargeIn();
 
+    if (this.speechRecRestartTimer) {
+      clearTimeout(this.speechRecRestartTimer);
+      this.speechRecRestartTimer = null;
+    }
+
     if (this.speechRec) {
+      this.speechRec.onend = null;
+      this.speechRec.onerror = null;
       try {
         this.speechRec.abort();
       } catch {}

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { X, Loader2, Zap, ZapOff, RefreshCw, Camera, Barcode, Sparkles, Upload } from "lucide-react";
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
+import { Html5Qrcode, Html5QrcodeScannerState, Html5QrcodeSupportedFormats } from "html5-qrcode";
 import { fetchProductByBarcode } from "@/lib/api/openFoodFacts";
 import { analyzeImageProducts } from "@/lib/genkit/genkit";
 import type { DetectedProductItem } from "@/lib/genkit/types";
@@ -43,6 +43,50 @@ export function BarcodeScannerPopup({
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const isRequestingRef = useRef(false);
+  const lifecycleChainRef = useRef<Promise<void>>(Promise.resolve());
+  const modeRef = useRef<ScannerMode>(mode);
+  const isAnalyzingAIRef = useRef<boolean>(isAnalyzingAI);
+  const onScanSuccessRef = useRef(onScanSuccess);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  useEffect(() => {
+    isAnalyzingAIRef.current = isAnalyzingAI;
+  }, [isAnalyzingAI]);
+
+  useEffect(() => {
+    onScanSuccessRef.current = onScanSuccess;
+  }, [onScanSuccess]);
+
+  const safeStopAndClearScanner = useCallback(async (scanner: Html5Qrcode | null) => {
+    if (!scanner) return;
+    try {
+      const state = typeof scanner.getState === "function" ? scanner.getState() : null;
+      const isActive =
+        scanner.isScanning ||
+        state === Html5QrcodeScannerState.SCANNING ||
+        state === Html5QrcodeScannerState.PAUSED;
+      if (isActive) {
+        await scanner.stop();
+      }
+    } catch {
+      // Ignora errori transitori se lo stream era già chiuso o interrotto
+    }
+    try {
+      const stateAfter = typeof scanner.getState === "function" ? scanner.getState() : null;
+      if (
+        !scanner.isScanning &&
+        stateAfter !== Html5QrcodeScannerState.SCANNING &&
+        stateAfter !== Html5QrcodeScannerState.PAUSED
+      ) {
+        scanner.clear();
+      }
+    } catch {
+      // Evita crash React ErrorBoundary su clear() se html5-qrcode è ancora in teardown
+    }
+  }, []);
 
   // Sintesi audio Beep via Web Audio API (senza file audio esterni)
   const playBeep = useCallback((freq = 1050, durationMs = 120) => {
@@ -131,9 +175,7 @@ export function BarcodeScannerPopup({
       const base64Image = canvas.toDataURL("image/jpeg", 0.85);
 
       // Fermiamo lo scanner prima di procedere
-      if (scannerRef.current?.isScanning) {
-        await scannerRef.current.stop();
-      }
+      await safeStopAndClearScanner(scannerRef.current);
 
       // Invocazione Server Action Gemini Vision avanzata
       const aiResult = await analyzeImageProducts(base64Image, pantryCategories);
@@ -185,13 +227,7 @@ export function BarcodeScannerPopup({
       reader.onload = async () => {
         try {
           const base64Image = reader.result as string;
-          if (scannerRef.current?.isScanning) {
-            try {
-              await scannerRef.current.stop();
-            } catch (stopErr) {
-              console.warn("Avviso stop scanner prima di analisi file:", stopErr);
-            }
-          }
+          await safeStopAndClearScanner(scannerRef.current);
 
           const aiResult = await analyzeImageProducts(base64Image, pantryCategories);
           if (aiResult.success && aiResult.products.length > 0) {
@@ -235,36 +271,42 @@ export function BarcodeScannerPopup({
     setErrorMessage("");
     playBeep(880, 80);
     try {
-      if (scannerRef.current?.isScanning) {
-        try {
-          await scannerRef.current.stop();
-        } catch {}
-      }
+      await safeStopAndClearScanner(scannerRef.current);
       const resp = await fetch("/icon-192x192.png");
       const blob = await resp.blob();
       const reader = new FileReader();
       reader.onloadend = async () => {
-        const base64Image = reader.result as string;
-        const aiResult = await analyzeImageProducts(base64Image, pantryCategories);
-        if (aiResult.success && aiResult.products.length > 0) {
-          playBeep(1200, 150);
-          triggerHaptic([100, 50, 100]);
-          if (aiResult.products.length === 1 || !onMultipleProductsDetected) {
-            const single = aiResult.products[0];
-            onScanSuccess(
-              single.name,
-              null,
-              single.category,
-              single.expiryDate || undefined,
-              single.shelfLifeDays || null
-            );
+        try {
+          const base64Image = reader.result as string;
+          const aiResult = await analyzeImageProducts(base64Image, pantryCategories);
+          if (aiResult.success && aiResult.products.length > 0) {
+            playBeep(1200, 150);
+            triggerHaptic([100, 50, 100]);
+            if (aiResult.products.length === 1 || !onMultipleProductsDetected) {
+              const single = aiResult.products[0];
+              onScanSuccess(
+                single.name,
+                null,
+                single.category,
+                single.expiryDate || undefined,
+                single.shelfLifeDays || null
+              );
+            } else {
+              onMultipleProductsDetected(aiResult.products, base64Image);
+            }
           } else {
-            onMultipleProductsDetected(aiResult.products, base64Image);
+            setErrorMessage("Nessun alimento identificato nell'immagine di test.");
+            setTimeout(() => setIsAnalyzingAI(false), 2000);
           }
-        } else {
-          setErrorMessage("Nessun alimento identificato nell'immagine di test.");
-          setTimeout(() => setIsAnalyzingAI(false), 2000);
+        } catch (innerErr) {
+          console.error("Errore analisi immagine di test:", innerErr);
+          setErrorMessage("Errore durante l'analisi dell'immagine di test.");
+          setIsAnalyzingAI(false);
         }
+      };
+      reader.onerror = () => {
+        setErrorMessage("Impossibile leggere l'immagine di test.");
+        setIsAnalyzingAI(false);
       };
       reader.readAsDataURL(blob);
     } catch (err) {
@@ -285,14 +327,16 @@ export function BarcodeScannerPopup({
     }
   }
 
-  // Inizializzazione ed esecuzione dello scanner
+  // Inizializzazione ed esecuzione dello scanner (NON dipende da `mode` o `isAnalyzingAI` per evitare teardown/restart al cambio tab Barcode <-> Foto IA)
   useEffect(() => {
     if (!isOpen) return;
 
     let isSubscribed = true;
+    let torchTimer: ReturnType<typeof setTimeout> | null = null;
     isRequestingRef.current = false;
 
     const startScanner = async () => {
+      if (!isSubscribed) return;
       if (!navigator.mediaDevices?.getUserMedia) {
         if (isSubscribed) {
           setErrorMessage("Fotocamera non accessibile. Verifica le autorizzazioni o l'uso di HTTPS.");
@@ -300,11 +344,18 @@ export function BarcodeScannerPopup({
         return;
       }
 
+      const containerEl = document.getElementById("barcode-reader");
+      if (!containerEl) return;
+
       try {
-        if (scannerRef.current?.isScanning) {
-          await scannerRef.current.stop();
-          scannerRef.current.clear();
+        // Attende il completamento pulito dell'eventuale scanner precedente
+        if (scannerRef.current) {
+          const prev = scannerRef.current;
+          scannerRef.current = null;
+          await safeStopAndClearScanner(prev);
         }
+
+        if (!isSubscribed) return;
 
         const scanner = new Html5Qrcode("barcode-reader", {
           verbose: false,
@@ -331,7 +382,7 @@ export function BarcodeScannerPopup({
           },
           async (decodedText) => {
             // Ignoriamo letture barcode se siamo in modalità foto o se stiamo già processando
-            if (mode === "photo" || isRequestingRef.current || isAnalyzingAI) return;
+            if (modeRef.current === "photo" || isRequestingRef.current || isAnalyzingAIRef.current) return;
 
             isRequestingRef.current = true;
             setIsProcessing(true);
@@ -342,11 +393,8 @@ export function BarcodeScannerPopup({
 
             try {
               const result = await fetchProductByBarcode(decodedText);
-              if (scanner.isScanning) {
-                await scanner.stop();
-                scanner.clear();
-              }
-              onScanSuccess(result.name, result.carbonFootprint);
+              await safeStopAndClearScanner(scanner);
+              onScanSuccessRef.current(result.name, result.carbonFootprint);
             } catch (err) {
               console.error("Errore lookup Open Food Facts:", err);
               setErrorMessage("Prodotto non trovato nel database.");
@@ -361,8 +409,18 @@ export function BarcodeScannerPopup({
           }
         );
 
+        // Se il componente è stato chiuso/cambiato mentre start() era in corso, chiudi subito in sicurezza
+        if (!isSubscribed) {
+          await safeStopAndClearScanner(scanner);
+          if (scannerRef.current === scanner) {
+            scannerRef.current = null;
+          }
+          return;
+        }
+
         // Controllo capacità torcia una volta agganciata la traccia
-        setTimeout(() => {
+        torchTimer = setTimeout(() => {
+          if (!isSubscribed) return;
           const videoEl = document.querySelector("#barcode-reader video") as HTMLVideoElement | null;
           const stream = videoEl?.srcObject as MediaStream | null;
           const track = stream?.getVideoTracks()[0];
@@ -372,28 +430,31 @@ export function BarcodeScannerPopup({
           }
         }, 500);
       } catch (err) {
-        console.error("Errore avvio fotocamera:", err);
-        if (isSubscribed) {
-          setErrorMessage("Impossibile avviare la fotocamera. Controlla i permessi.");
+        if (!isSubscribed) return;
+        const errName = err instanceof Error ? err.name : "";
+        if (errName === "AbortError") {
+          return;
         }
+        console.error("Errore avvio fotocamera:", err);
+        setErrorMessage("Impossibile avviare la fotocamera. Controlla i permessi o carica una foto.");
       }
     };
 
-    const timer = setTimeout(startScanner, 120);
+    const timer = setTimeout(() => {
+      lifecycleChainRef.current = lifecycleChainRef.current.then(startScanner).catch(() => {});
+    }, 120);
 
     return () => {
       isSubscribed = false;
       clearTimeout(timer);
-      if (scannerRef.current?.isScanning) {
-        scannerRef.current
-          .stop()
-          .then(() => scannerRef.current?.clear())
-          .catch(console.error);
-      } else if (scannerRef.current) {
-        scannerRef.current.clear();
-      }
+      if (torchTimer) clearTimeout(torchTimer);
+      const scannerToStop = scannerRef.current;
+      scannerRef.current = null;
+      lifecycleChainRef.current = lifecycleChainRef.current
+        .then(() => safeStopAndClearScanner(scannerToStop))
+        .catch(() => {});
     };
-  }, [isOpen, facingMode, mode, playBeep, triggerHaptic, onScanSuccess, isAnalyzingAI]);
+  }, [isOpen, facingMode, playBeep, triggerHaptic, safeStopAndClearScanner]);
 
   if (!isOpen) return null;
 
@@ -471,6 +532,7 @@ export function BarcodeScannerPopup({
               type="button"
               onClick={toggleCamera}
               title="Cambia fotocamera"
+              aria-label="Cambia fotocamera"
               className="p-2.5 rounded-xl border border-zinc-700/60 bg-zinc-800/80 text-zinc-300 hover:text-white transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
@@ -480,6 +542,7 @@ export function BarcodeScannerPopup({
               type="button"
               onClick={onClose}
               title="Chiudi scanner"
+              aria-label="Chiudi scanner"
               className="p-2.5 rounded-xl border border-zinc-700/60 bg-zinc-800/80 text-zinc-400 hover:text-white transition-colors"
             >
               <X className="w-4 h-4" />

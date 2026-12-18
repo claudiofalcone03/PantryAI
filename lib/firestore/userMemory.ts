@@ -1,4 +1,4 @@
-import { db } from "../firebase";
+import { auth, db } from "../firebase";
 import {
   doc,
   getDoc,
@@ -28,6 +28,26 @@ export const DEFAULT_DIETARY_PREFERENCES: UserDietaryPreferences = {
   customNotes: "",
 };
 
+function isPermissionDeniedError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  return (
+    e?.code === "permission-denied" ||
+    Boolean(e?.message?.includes("Missing or insufficient permissions"))
+  );
+}
+
+async function withAuthTokenRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (isPermissionDeniedError(err) && auth.currentUser) {
+      await auth.currentUser.getIdToken(true);
+      return await fn();
+    }
+    throw err;
+  }
+}
+
 /**
  * Recupera le preferenze dietetiche memorizzate per l'utente in `users/{userId}`
  */
@@ -36,7 +56,7 @@ export async function getDietaryPreferences(userId: string): Promise<UserDietary
 
   try {
     const userRef = doc(db, "users", userId);
-    const snap = await getDoc(userRef);
+    const snap = await withAuthTokenRetry(() => getDoc(userRef));
     if (!snap.exists()) {
       return DEFAULT_DIETARY_PREFERENCES;
     }
@@ -104,7 +124,7 @@ export async function getMemoryFacts(
     // Interroga ordinando per createdAt: evita l'obbligo di indice composito Firestore
     const q = query(subColRef, orderBy("createdAt", "desc"));
 
-    const snap = await getDocs(q);
+    const snap = await withAuthTokenRetry(() => getDocs(q));
     let list: AtomicMemoryPrinciple[] = [];
 
     snap.forEach((d) => {

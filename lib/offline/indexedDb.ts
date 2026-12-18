@@ -59,12 +59,24 @@ export async function saveCachedProducts(pantryId: string, products: any[]): Pro
     const db = await openDB();
     const tx = db.transaction("cachedProducts", "readwrite");
     const store = tx.objectStore("cachedProducts");
+    const index = store.index("productPantryId");
 
-    for (const prod of products) {
-      if (prod.productId) {
-        store.put({ ...prod, productPantryId: pantryId, _cachedAt: Date.now() });
+    const nextIds = new Set(products.map((p) => p.productId).filter(Boolean));
+    const existingKeysReq = index.getAllKeys(pantryId);
+    existingKeysReq.onsuccess = () => {
+      const existingKeys = existingKeysReq.result || [];
+      for (const key of existingKeys) {
+        if (!nextIds.has(key)) {
+          store.delete(key);
+        }
       }
-    }
+      const now = Date.now();
+      for (const prod of products) {
+        if (prod.productId) {
+          store.put({ ...prod, productPantryId: pantryId, _cachedAt: now });
+        }
+      }
+    };
   } catch (err) {
     console.warn("[IndexedDB] Errore salvataggio prodotti in cache:", err);
   }
@@ -97,12 +109,24 @@ export async function saveCachedShoppingItems(pantryId: string, items: any[]): P
     const db = await openDB();
     const tx = db.transaction("cachedShoppingItems", "readwrite");
     const store = tx.objectStore("cachedShoppingItems");
+    const index = store.index("listItemPantryId");
 
-    for (const it of items) {
-      if (it.listItemId) {
-        store.put({ ...it, listItemPantryId: pantryId, _cachedAt: Date.now() });
+    const nextIds = new Set(items.map((it) => it.listItemId).filter(Boolean));
+    const existingKeysReq = index.getAllKeys(pantryId);
+    existingKeysReq.onsuccess = () => {
+      const existingKeys = existingKeysReq.result || [];
+      for (const key of existingKeys) {
+        if (!nextIds.has(key)) {
+          store.delete(key);
+        }
       }
-    }
+      const now = Date.now();
+      for (const it of items) {
+        if (it.listItemId) {
+          store.put({ ...it, listItemPantryId: pantryId, _cachedAt: now });
+        }
+      }
+    };
   } catch (err) {
     console.warn("[IndexedDB] Errore salvataggio lista spesa in cache:", err);
   }

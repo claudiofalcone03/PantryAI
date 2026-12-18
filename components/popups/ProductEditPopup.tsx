@@ -1,18 +1,20 @@
 "use client";
 
-import React, { useState } from "react";
-import { X, Trash2, Save, Snowflake } from "lucide-react";
+import React, { useId, useState } from "react";
+import { X, Trash2, Save, Snowflake, AlertTriangle } from "lucide-react";
 import type { Product } from "@/types/firestore/productType";
 import { updateProduct, deleteProduct, freezeProduct, unfreezeProduct } from "@/lib/firestore/products";
 import { Timestamp } from "firebase/firestore";
 import { FreezeProductPopup } from "./FreezeProductPopup";
 import { getFoodIcon, ITEM_EMOJI_GROUPS } from "@/lib/utils/foodIcons";
+import { ModalDialog } from "@/components/ui/ModalDialog";
+import { QuantityInput, OptionalNumericInput } from "@/components/ui/QuantityInput";
 
 interface ProductEditPopupProps {
   isOpen: boolean;
   onClose: () => void;
   product: Product | null;
-  onProductUpdated: () => void;
+  onProductUpdated?: () => void;
   pantryCategories?: string[];
 }
 
@@ -30,6 +32,16 @@ export function ProductEditPopup({ isOpen, onClose, product, onProductUpdated, p
   );
 }
 
+function toDateObj(val: unknown): Date | null {
+  if (!val) return null;
+  if (val instanceof Date) return val;
+  if (typeof val === "object" && "toDate" in val && typeof (val as { toDate?: () => Date }).toDate === "function") {
+    return (val as { toDate: () => Date }).toDate();
+  }
+  const d = new Date(val as string | number);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 function ProductEditPopupContent({
   product,
   onClose,
@@ -38,53 +50,48 @@ function ProductEditPopupContent({
 }: {
   product: Product;
   onClose: () => void;
-  onProductUpdated: () => void;
+  onProductUpdated?: () => void;
   pantryCategories: string[];
 }) {
+  const titleId = useId();
+  const nameId = useId();
+  const categoryId = useId();
+  const shelfLifeId = useId();
+  const expiryId = useId();
+  const co2Id = useId();
+
   const initialExpiryDate = (() => {
-    if (!product.expiryDateProduct) return ""; //Verifica se la data di scadenza è presente
-
-    const raw = product.expiryDateProduct as unknown;
-    const date = typeof raw === "object" && raw !== null && "toDate" in raw && typeof (raw as { toDate?: () => Date }).toDate === "function"
-      ? (raw as { toDate: () => Date }).toDate()
-      : new Date(raw as string | number | Date);
-
-    return date.toISOString().split("T")[0]; //Per trasformare la data in anno-mese-giorno (YYYY-MM-DD) 
+    const date = toDateObj(product.expiryDateProduct);
+    if (!date) return "";
+    return date.toISOString().split("T")[0];
   })();
 
-  const [name, setName] = useState("");
-  const [icon, setIcon] = useState("");
+  const [name, setName] = useState(product.productName);
+  const [icon, setIcon] = useState(product.productIcon || "");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [quantity, setQuantity] = useState(0);
+  const [quantity, setQuantity] = useState(product.productQuantity ?? 0);
   const [expiryDate, setExpiryDate] = useState(initialExpiryDate);
-  const [category, setCategory] = useState("");
-  const [shelfLifeDays, setShelfLifeDays] = useState<number | "">("");
-  const [carbonFootprint, setCarbonFootprint] = useState<number | "">("");
+  const [category, setCategory] = useState(product.productCategory || "");
+  const [shelfLifeDays, setShelfLifeDays] = useState<number | "">(product.shelfLifeDays ?? "");
+  const [carbonFootprint, setCarbonFootprint] = useState<number | "">(product.carbonFootprint ?? "");
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [openedAt, setOpenedAt] = useState<Timestamp | null>(null);
-  const [openedExpiryAt, setOpenedExpiryAt] = useState<Timestamp | null>(null);
-  const [isFrozen, setIsFrozen] = useState(false);
-  const [frozenAt, setFrozenAt] = useState<Timestamp | null>(null);
-  const [frozenExpiryAt, setFrozenExpiryAt] = useState<Timestamp | null>(null);
+  const [openedAt, setOpenedAt] = useState<Timestamp | null>(product.productOpenedAt || null);
+  const [openedExpiryAt, setOpenedExpiryAt] = useState<Timestamp | null>(product.productOpenedExpiryAt || null);
+  const [isFrozen, setIsFrozen] = useState(Boolean(product.isFrozen));
+  const [frozenAt, setFrozenAt] = useState<Timestamp | null>(product.productFrozenAt || null);
+  const [frozenExpiryAt, setFrozenExpiryAt] = useState<Timestamp | null>(product.productFrozenExpiryAt || null);
   const [showFreezePopup, setShowFreezePopup] = useState(false);
 
-  const [initialized] = useState(() => {
-    setName(product.productName);
-    setIcon(product.productIcon || "");
-    setQuantity(product.productQuantity);
-    setCategory(product.productCategory || "");
-    setShelfLifeDays(product.shelfLifeDays ?? "");
-    setCarbonFootprint(product.carbonFootprint ?? "");
-    setOpenedAt(product.productOpenedAt || null);
-    setOpenedExpiryAt(product.productOpenedExpiryAt || null);
-    setIsFrozen(Boolean(product.isFrozen));
-    setFrozenAt(product.productFrozenAt || null);
-    setFrozenExpiryAt(product.productFrozenExpiryAt || null);
-    return true;
-  });
-
-  if (!initialized) return null;
+  const isFrozenExpired = (() => {
+    const d = toDateObj(frozenExpiryAt);
+    if (!d) return false;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const copy = new Date(d);
+    copy.setHours(0, 0, 0, 0);
+    return copy.getTime() < today.getTime();
+  })();
 
   const handleConfirmFreeze = async (months: number, customDate?: Date) => {
     if (!product.productId) return;
@@ -94,7 +101,7 @@ function ProductEditPopupContent({
     const expiry = customDate || new Date(now.getFullYear(), now.getMonth() + months, now.getDate());
     setFrozenAt(Timestamp.fromDate(now));
     setFrozenExpiryAt(Timestamp.fromDate(expiry));
-    onProductUpdated();
+    onProductUpdated?.();
   };
 
   const handleConfirmUnfreeze = async (mode: "consume_soon" | "restore_original", hours: number) => {
@@ -109,28 +116,29 @@ function ProductEditPopupContent({
       setOpenedAt(Timestamp.fromDate(now));
       setOpenedExpiryAt(Timestamp.fromDate(expiry));
     }
-    onProductUpdated();
+    onProductUpdated?.();
   };
 
-  const handleSave = async () => {
+  const handleSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!product.productId) return;
     setIsSaving(true);
     try {
-      let newExpiry: Date | null = null;
-      if (expiryDate) {
-        newExpiry = new Date(expiryDate);
+      let newExpiry: Timestamp | null = null;
+      if (expiryDate && quantity > 0) {
+        newExpiry = Timestamp.fromDate(new Date(expiryDate));
       }
 
       await updateProduct(product.productId, {
-        productName: name,
+        productName: name.trim() || product.productName,
         productIcon: icon ? icon.trim() : null,
         productQuantity: quantity,
         productCategory: category || "",
         shelfLifeDays: shelfLifeDays === "" ? null : Number(shelfLifeDays),
         carbonFootprint: carbonFootprint === "" ? null : Number(carbonFootprint),
-        expiryDateProduct: newExpiry as any,
+        expiryDateProduct: newExpiry,
       });
-      onProductUpdated();
+      onProductUpdated?.();
       onClose();
     } catch (error) {
       console.error("Errore durante il salvataggio:", error);
@@ -160,7 +168,7 @@ function ProductEditPopupContent({
 
       setOpenedAt(openedTimestamp);
       setOpenedExpiryAt(expiryTimestamp);
-      onProductUpdated();
+      onProductUpdated?.();
     } catch (error) {
       console.error("Errore durante l'apertura del prodotto:", error);
       alert("Errore durante l'apertura del prodotto");
@@ -181,7 +189,7 @@ function ProductEditPopupContent({
 
       setOpenedAt(null);
       setOpenedExpiryAt(null);
-      onProductUpdated();
+      onProductUpdated?.();
     } catch (error) {
       console.error("Errore durante l'annullamento dell'apertura:", error);
       alert("Errore durante l'annullamento dell'apertura");
@@ -198,7 +206,7 @@ function ProductEditPopupContent({
     setIsDeleting(true);
     try {
       await deleteProduct(product.productId);
-      onProductUpdated();
+      onProductUpdated?.();
       onClose();
     } catch (error) {
       console.error("Errore durante l'eliminazione:", error);
@@ -208,290 +216,348 @@ function ProductEditPopupContent({
     }
   };
 
+  const effectiveFrozen = quantity > 0 && isFrozen;
+  const effectiveOpened = quantity > 0 && !effectiveFrozen && Boolean(openedAt);
+
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 sm:p-0">
-      <div
-        className="bg-white dark:bg-zinc-900 w-full sm:max-w-md max-h-[90vh] flex flex-col rounded-2xl shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-zinc-200 dark:border-zinc-800 shrink-0">
-          <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Modifica Prodotto</h2>
-          <button
-            onClick={onClose}
-            className="p-2 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <>
+      <ModalDialog isOpen={true} onClose={onClose} labelledBy={titleId} maxWidthClass="sm:max-w-md">
+        <form onSubmit={handleSave} className="flex flex-col max-h-[90dvh] overflow-hidden">
+          {/* Header */}
+          <div className="flex items-center justify-between px-4 py-3.5 sm:p-4 border-b border-zinc-200 dark:border-zinc-800 shrink-0">
+            <h2 id={titleId} className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+              Modifica Prodotto
+            </h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Chiudi"
+              className="p-2 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
 
-        {/* Body */}
-        <div className="p-4 space-y-4 overflow-y-auto flex-1 overscroll-contain pr-1">
-          <div className="flex gap-4">
-            <div className="flex-[2]">
-              <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">Nome & Icona</label>
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-                    className="w-10 h-10 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-xl shrink-0 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors shadow-xs"
-                    title="Seleziona icona/emoji per questo prodotto"
-                  >
-                    {icon || getFoodIcon(name, category)}
-                  </button>
+          {/* Body */}
+          <div className="p-4 space-y-4 overflow-y-auto flex-1 overscroll-contain">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label htmlFor={nameId} className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  Nome &amp; Icona
+                </label>
+                <div className="flex items-center gap-2">
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                      className="w-11 h-11 rounded-xl bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-xl shrink-0 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors shadow-xs cursor-pointer"
+                      title="Seleziona icona/emoji per questo prodotto"
+                    >
+                      {icon || getFoodIcon(name, category)}
+                    </button>
 
-                  {showEmojiPicker && (
-                    <div className="absolute top-12 left-0 z-50 p-2.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl shadow-xl w-72 max-h-60 overflow-y-auto">
-                      {ITEM_EMOJI_GROUPS.map((group) => (
-                        <div key={group.id} className="mb-2.5 last:mb-1">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-1 mb-1">
-                            {group.title}
+                    {showEmojiPicker && (
+                      <div className="absolute top-12 left-0 z-50 p-2.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl shadow-xl w-72 max-h-60 overflow-y-auto">
+                        {ITEM_EMOJI_GROUPS.map((group) => (
+                          <div key={group.id} className="mb-2.5 last:mb-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-1 mb-1">
+                              {group.title}
+                            </div>
+                            <div className="grid grid-cols-6 gap-1">
+                              {group.emojis.map((emoji) => (
+                                <button
+                                  key={`${group.id}-${emoji}`}
+                                  type="button"
+                                  onClick={() => {
+                                    setIcon(emoji);
+                                    setShowEmojiPicker(false);
+                                  }}
+                                  className="w-9 h-9 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center text-lg transition-transform active:scale-90"
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
                           </div>
-                          <div className="grid grid-cols-6 gap-1">
-                            {group.emojis.map((emoji) => (
-                              <button
-                                key={`${group.id}-${emoji}`}
-                                type="button"
-                                onClick={() => {
-                                  setIcon(emoji);
-                                  setShowEmojiPicker(false);
-                                }}
-                                className="w-9 h-9 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center text-lg transition-transform active:scale-90"
-                              >
-                                {emoji}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIcon("");
-                          setShowEmojiPicker(false);
-                        }}
-                        className="w-full mt-2 py-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 text-center border-t border-zinc-100 dark:border-zinc-800 pt-1.5 cursor-pointer"
-                      >
-                        Ripristina automatica
-                      </button>
-                    </div>
-                  )}
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIcon("");
+                            setShowEmojiPicker(false);
+                          }}
+                          className="w-full mt-2 py-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 text-center border-t border-zinc-100 dark:border-zinc-800 pt-1.5 cursor-pointer"
+                        >
+                          Ripristina automatica
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <input
+                    id={nameId}
+                    name="productName"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="w-full h-11 px-3.5 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-zinc-900 dark:text-zinc-100"
+                  />
                 </div>
+              </div>
 
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 text-zinc-900 dark:text-zinc-100"
+              <div>
+                <label htmlFor={categoryId} className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  Categoria
+                </label>
+                <select
+                  id={categoryId}
+                  name="productCategory"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="w-full h-11 px-3 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="" disabled>Seleziona...</option>
+                  {pantryCategories.map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Quantità con stepper e senza zero iniziale */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <QuantityInput
+                label="Quantità"
+                value={quantity}
+                onChange={setQuantity}
+                min={0}
+                withStepper={true}
+              />
+
+              <div>
+                <label htmlFor={shelfLifeId} className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  Durata da aperto (giorni)
+                </label>
+                <OptionalNumericInput
+                  id={shelfLifeId}
+                  name="shelfLifeDays"
+                  value={shelfLifeDays}
+                  onChange={setShelfLifeDays}
+                  min={0}
+                  max={365}
+                  placeholder="es. 3"
                 />
               </div>
             </div>
-            <div className="flex-1">
-              <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">Categoria</label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 appearance-none"
-              >
-                <option value="" disabled>Seleziona una categoria</option>
-                {pantryCategories.map(cat => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
-            </div>
-          </div>
 
-          <div className="flex gap-4">
-            <div className="flex-[1]">
-              <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">Quantità</label>
-              <input
-                type="number"
-                min="0"
-                value={quantity}
-                onChange={(e) => setQuantity(Number(e.target.value))}
-                className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
-              />
-            </div>
-            <div className="flex-[1.5]">
-              <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">Durata da aperto (giorni)</label>
-              <input
-                type="number"
-                min="0"
-                value={shelfLifeDays}
-                onChange={(e) => setShelfLifeDays(e.target.value === "" ? "" : Number(e.target.value))}
-                placeholder="es. 3"
-                className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
-              />
-            </div>
-          </div>
-
-          <div className="flex gap-4">
-            <div className="flex-1">
-              <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">Scadenza</label>
-              <input
-                type="date"
-                value={expiryDate}
-                onChange={(e) => setExpiryDate(e.target.value)}
-                className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
-              />
-            </div>
-            <div className="flex-1">
-              <label className="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">CO₂ (grammi)</label>
-              <input
-                type="number"
-                min="0"
-                value={carbonFootprint}
-                onChange={(e) => setCarbonFootprint(e.target.value === "" ? "" : Number(e.target.value))}
-                placeholder="es. 500"
-                className="w-full px-3 py-2 bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
-              />
-            </div>
-          </div>
-
-          {/* Stato Conservazione Freezer */}
-          <div className="border-t border-zinc-100 dark:border-zinc-800 pt-4">
-            {isFrozen ? (
-              <div className="flex items-center justify-between p-3 bg-cyan-50 dark:bg-cyan-950/20 border border-cyan-100 dark:border-cyan-900/30 rounded-xl">
-                <div className="text-sm">
-                  <div className="flex items-center gap-1.5">
-                    <Snowflake className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-                    <p className="font-semibold text-cyan-800 dark:text-cyan-300">Nel Freezer</p>
-                  </div>
-                  {frozenAt && (
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                      Congelato il:{" "}
-                      {frozenAt.toDate().toLocaleDateString("it-IT", {
-                        day: "2-digit",
-                        month: "long",
-                        year: "numeric",
-                      })}
-                    </p>
-                  )}
-                  {frozenExpiryAt && (
-                    <p className="text-xs text-cyan-700 dark:text-cyan-400 font-medium">
-                      Scadenza freezer:{" "}
-                      {frozenExpiryAt.toDate().toLocaleDateString("it-IT", {
-                        day: "2-digit",
-                        month: "long",
-                        year: "numeric",
-                      })}
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowFreezePopup(true)}
-                  disabled={isSaving}
-                  className="px-3 py-1.5 text-xs font-semibold text-amber-700 hover:text-amber-800 dark:text-amber-400 border border-amber-200 dark:border-amber-900/40 rounded-lg bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 transition-colors"
-                >
-                  Scongela
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between p-3 bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700/50 rounded-xl">
-                <div className="flex-1 pr-3">
-                  <div className="flex items-center gap-1.5">
-                    <Snowflake className="w-4 h-4 text-zinc-400 dark:text-zinc-500" />
-                    <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Non congelato</p>
-                  </div>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    Estendi la conservazione congelando nel freezer
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowFreezePopup(true)}
-                  disabled={isSaving || quantity <= 0}
-                  className="px-3 py-1.5 text-xs font-semibold text-cyan-700 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 bg-cyan-50 dark:bg-cyan-950/40 hover:bg-cyan-100 rounded-lg transition-colors shrink-0 disabled:opacity-50"
-                >
-                  Congela
-                </button>
+            {quantity === 0 && (isFrozen || openedAt || expiryDate) && (
+              <div className="p-3 rounded-xl bg-zinc-100 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-600 dark:text-zinc-300">
+                Salvando a quantità <strong>0</strong>, il prodotto verrà segnato come <strong>Terminato</strong> e verranno azzerati automaticamente scadenza, stato aperto e stato freezer.
               </div>
             )}
-          </div>
 
-          {/* Stato Apertura (solo se non congelato) */}
-          {!isFrozen && (
-            <div className="border-t border-zinc-100 dark:border-zinc-800 pt-4">
-              {openedAt ? (
-                <div className="flex items-center justify-between p-3 bg-green-50 dark:bg-green-950/20 border border-green-100 dark:border-green-900/30 rounded-xl">
-                  <div className="text-sm">
-                    <p className="font-semibold text-green-800 dark:text-green-400">Prodotto Aperto</p>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      Aperto il:{" "}
-                      {openedAt.toDate().toLocaleDateString("it-IT", {
-                        day: "2-digit",
-                        month: "long",
-                        year: "numeric",
-                      })}
-                    </p>
-                    {openedExpiryAt && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor={expiryId} className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  Scadenza
+                </label>
+                <input
+                  id={expiryId}
+                  name="expiryDate"
+                  type="date"
+                  value={quantity > 0 ? expiryDate : ""}
+                  disabled={quantity <= 0}
+                  onChange={(e) => setExpiryDate(e.target.value)}
+                  className="w-full h-11 px-3 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-zinc-900 dark:text-zinc-100 disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label htmlFor={co2Id} className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  CO₂ (grammi)
+                </label>
+                <OptionalNumericInput
+                  id={co2Id}
+                  name="carbonFootprint"
+                  value={carbonFootprint}
+                  onChange={setCarbonFootprint}
+                  min={0}
+                  max={100000}
+                  placeholder="es. 500"
+                />
+              </div>
+            </div>
+
+            {/* Stato Conservazione Freezer (solo se quantità > 0) */}
+            {quantity > 0 && (
+              <div className="border-t border-zinc-100 dark:border-zinc-800 pt-4">
+                {effectiveFrozen ? (
+                  <div
+                    className={`flex items-center justify-between gap-3 p-3 rounded-2xl border ${
+                      isFrozenExpired
+                        ? "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/50"
+                        : "bg-cyan-50 dark:bg-cyan-950/20 border-cyan-100 dark:border-cyan-900/30"
+                    }`}
+                  >
+                    <div className="text-sm min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        {isFrozenExpired ? (
+                          <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                        ) : (
+                          <Snowflake className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                        )}
+                        <p
+                          className={`font-semibold ${
+                            isFrozenExpired
+                              ? "text-rose-800 dark:text-rose-300"
+                              : "text-cyan-800 dark:text-cyan-300"
+                          }`}
+                        >
+                          {isFrozenExpired ? "Scaduto nel Freezer" : "Nel Freezer"}
+                        </p>
+                      </div>
+                      {frozenAt && (
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          Congelato il:{" "}
+                          {toDateObj(frozenAt)?.toLocaleDateString("it-IT", {
+                            day: "2-digit",
+                            month: "long",
+                            year: "numeric",
+                          })}
+                        </p>
+                      )}
+                      {frozenExpiryAt && (
+                        <p
+                          className={`text-xs font-medium ${
+                            isFrozenExpired
+                              ? "text-rose-700 dark:text-rose-400"
+                              : "text-cyan-700 dark:text-cyan-400"
+                          }`}
+                        >
+                          {isFrozenExpired ? "Scaduto il: " : "Scadenza freezer: "}
+                          {toDateObj(frozenExpiryAt)?.toLocaleDateString("it-IT", {
+                            day: "2-digit",
+                            month: "long",
+                            year: "numeric",
+                          })}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowFreezePopup(true)}
+                      disabled={isSaving}
+                      className="px-3 py-2 text-xs font-semibold text-amber-700 hover:text-amber-800 dark:text-amber-400 border border-amber-200 dark:border-amber-900/40 rounded-xl bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 transition-colors shrink-0 touch-manipulation cursor-pointer"
+                    >
+                      Scongela
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3 p-3 bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700/50 rounded-2xl">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Snowflake className="w-4 h-4 text-zinc-400 dark:text-zinc-500" />
+                        <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Non congelato</p>
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Estendi la conservazione congelando nel freezer
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowFreezePopup(true)}
+                      disabled={isSaving}
+                      className="px-3.5 py-2 text-xs font-semibold text-cyan-700 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 bg-cyan-50 dark:bg-cyan-950/40 hover:bg-cyan-100 rounded-xl transition-colors shrink-0 disabled:opacity-50 touch-manipulation cursor-pointer"
+                    >
+                      Congela
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Stato Apertura (solo se quantità > 0 e non congelato) */}
+            {quantity > 0 && !effectiveFrozen && (
+              <div className="border-t border-zinc-100 dark:border-zinc-800 pt-4">
+                {effectiveOpened && openedAt ? (
+                  <div className="flex items-center justify-between gap-3 p-3 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/30 rounded-2xl">
+                    <div className="text-sm min-w-0">
+                      <p className="font-semibold text-emerald-800 dark:text-emerald-400">Prodotto Aperto</p>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                        Scadenza calcolata:{" "}
-                        {openedExpiryAt.toDate().toLocaleDateString("it-IT", {
+                        Aperto il:{" "}
+                        {toDateObj(openedAt)?.toLocaleDateString("it-IT", {
                           day: "2-digit",
                           month: "long",
                           year: "numeric",
                         })}
                       </p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleResetOpened}
-                    disabled={isSaving}
-                    className="px-3 py-1.5 text-xs font-semibold text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 border border-red-200 dark:border-red-900/30 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/20 transition-colors"
-                  >
-                    Annulla apertura
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between p-3 bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700/50 rounded-xl">
-                  <div className="flex-1 pr-3">
-                    <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Non ancora aperto</p>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      {shelfLifeDays
-                        ? `Una volta aperto scadrà dopo ${shelfLifeDays} giorni`
-                        : "Imposta una durata da aperto per tracciare l'apertura"}
-                    </p>
-                  </div>
-                  {shelfLifeDays && (
+                      {openedExpiryAt && (
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                          Scadenza calcolata:{" "}
+                          {toDateObj(openedExpiryAt)?.toLocaleDateString("it-IT", {
+                            day: "2-digit",
+                            month: "long",
+                            year: "numeric",
+                          })}
+                        </p>
+                      )}
+                    </div>
                     <button
                       type="button"
-                      onClick={handleOpenProduct}
-                      disabled={isSaving || quantity <= 0}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors shadow-sm disabled:opacity-50 shrink-0"
+                      onClick={handleResetOpened}
+                      disabled={isSaving}
+                      className="px-3 py-2 text-xs font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-900/30 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/20 transition-colors shrink-0 touch-manipulation cursor-pointer"
                     >
-                      Apri
+                      Annulla
                     </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3 p-3 bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700/50 rounded-2xl">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">Non ancora aperto</p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {shelfLifeDays
+                          ? `Una volta aperto scadrà dopo ${shelfLifeDays} giorni`
+                          : "Imposta una durata da aperto per tracciare l'apertura"}
+                      </p>
+                    </div>
+                    {shelfLifeDays !== "" && Number(shelfLifeDays) > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleOpenProduct}
+                        disabled={isSaving}
+                        className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors shadow-xs disabled:opacity-50 shrink-0 touch-manipulation cursor-pointer"
+                      >
+                        Apri
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
-        {/* Footer */}
-        <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex gap-3 shrink-0">
-          <button
-            onClick={handleDelete}
-            disabled={isDeleting || isSaving}
-            className="flex-1 flex items-center justify-center gap-2 px-4 py-2 text-red-600 bg-red-50 hover:bg-red-100 dark:bg-red-900/20 dark:hover:bg-red-900/40 rounded-xl transition-colors font-medium disabled:opacity-50"
-          >
-            <Trash2 className="w-5 h-5" />
-            <span>Elimina</span>
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={isSaving || isDeleting}
-            className="flex-[2] flex items-center justify-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl transition-colors font-medium disabled:opacity-50 shadow-sm"
-          >
-            <Save className="w-5 h-5" />
-            <span>{isSaving ? "Salvataggio..." : "Salva Modifiche"}</span>
-          </button>
-        </div>
-      </div>
+          {/* Footer */}
+          <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex gap-3 shrink-0 bg-white dark:bg-zinc-900">
+            <button
+              type="button"
+              onClick={handleDelete}
+              disabled={isDeleting || isSaving}
+              className="flex-1 min-h-[46px] flex items-center justify-center gap-2 px-4 py-2.5 text-rose-600 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 dark:hover:bg-rose-900/40 dark:text-rose-400 rounded-2xl transition-colors font-semibold text-sm disabled:opacity-50 touch-manipulation cursor-pointer"
+            >
+              <Trash2 className="w-4.5 h-4.5" />
+              <span>Elimina</span>
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving || isDeleting}
+              className="flex-[2] min-h-[46px] flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl transition-colors font-semibold text-sm disabled:opacity-50 shadow-sm touch-manipulation cursor-pointer"
+            >
+              <Save className="w-4.5 h-4.5" />
+              <span>{isSaving ? "Salvataggio..." : "Salva Modifiche"}</span>
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Popup Congelamento / Scongelamento */}
       <FreezeProductPopup
@@ -506,6 +572,6 @@ function ProductEditPopupContent({
         onConfirmFreeze={handleConfirmFreeze}
         onConfirmUnfreeze={handleConfirmUnfreeze}
       />
-    </div>
+    </>
   );
 }

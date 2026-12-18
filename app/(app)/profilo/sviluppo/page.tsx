@@ -138,19 +138,22 @@ export default function DevToolsPage() {
     setTimeout(() => setCopiedToken(false), 2000);
   };
 
-  const handleCopyMcpConfig = () => {
-    if (!mcpToken) return;
-    const runnerPath = "/Users/claudio/Documents/GitHub/PantryAI/scripts/mcp-server.cjs";
+  const buildMcpConfigJson = (maskToken: boolean) => {
     const snippet = {
       "pantry-ai": {
         command: "node",
-        args: [runnerPath],
+        args: ["<PERCORSO_PROGETTO>/scripts/mcp-server.mjs"],
         env: {
-          PANTRY_MCP_TOKEN: mcpToken,
+          PANTRY_MCP_TOKEN: maskToken ? "${PANTRY_MCP_TOKEN}" : mcpToken || "",
         },
       },
     };
-    navigator.clipboard.writeText(JSON.stringify(snippet, null, 2));
+    return JSON.stringify(snippet, null, 2);
+  };
+
+  const handleCopyMcpConfig = () => {
+    if (!mcpToken) return;
+    navigator.clipboard.writeText(buildMcpConfigJson(false));
     setCopiedConfig(true);
     setTimeout(() => setCopiedConfig(false), 2000);
   };
@@ -293,22 +296,27 @@ export default function DevToolsPage() {
                   </div>
                 </div>
 
-                <div className="p-3 bg-purple-50/50 dark:bg-purple-950/20 border border-purple-100 dark:border-purple-900/30 rounded-xl">
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="text-[11px] text-gray-600 dark:text-gray-400 leading-relaxed">
+                <div className="p-3 bg-purple-50/50 dark:bg-purple-950/20 border border-purple-100 dark:border-purple-900/30 rounded-xl space-y-2.5 overflow-hidden">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                    <p className="text-[11px] text-gray-600 dark:text-gray-400 leading-relaxed min-w-0">
                       Configura il server in Antigravity aggiungendo questo blocco in{" "}
-                      <code className="font-mono bg-purple-100/60 dark:bg-purple-900/40 px-1 py-0.5 rounded text-[10px]">
+                      <code className="font-mono bg-purple-100/60 dark:bg-purple-900/40 px-1 py-0.5 rounded text-[10px] break-all">
                         ~/.gemini/config/mcp_config.json
-                      </code>:
+                      </code>
+                      :
                     </p>
                     <button
+                      type="button"
                       onClick={handleCopyMcpConfig}
-                      className="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-[11px] font-medium transition-colors shrink-0 flex items-center gap-1 shadow-xs"
+                      className="self-start sm:self-auto px-2.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-[11px] font-medium transition-colors shrink-0 flex items-center gap-1 shadow-xs cursor-pointer"
                     >
                       <Copy className="w-3 h-3" />
                       <span>{copiedConfig ? "Config Copiata!" : "Copia JSON"}</span>
                     </button>
                   </div>
+                  <pre className="p-2.5 rounded-lg bg-zinc-900 text-zinc-100 text-[10px] leading-relaxed font-mono overflow-x-auto max-w-full">
+                    {buildMcpConfigJson(!showMcpToken)}
+                  </pre>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100 dark:border-zinc-800">
@@ -475,7 +483,7 @@ export default function DevToolsPage() {
                   </span>
                 </h2>
                 <p className="text-xs text-gray-500 dark:text-gray-400">
-                  8 flussi tipizzati con Zod e OpenTelemetry a copertura di tutte le funzionalità AI sia mobile che desktop.
+                  {GENKIT_FLOWS_MANIFEST.length} flussi tipizzati con Zod e OpenTelemetry a copertura di tutte le funzionalità AI sia mobile che desktop.
                 </p>
               </div>
             </div>

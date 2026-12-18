@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { usePathname } from "next/navigation";
 import { Sparkles } from "lucide-react";
 import { useAssistant } from "@/context/AssistantContext";
 
@@ -16,7 +17,8 @@ interface FabPosition {
 }
 
 export function GlobalVoiceFab() {
-  const { openAssistant } = useAssistant();
+  const pathname = usePathname();
+  const { isAssistantOpen, openAssistant } = useAssistant();
   const [position, setPosition] = useState<FabPosition | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const isPointerDownRef = useRef(false);
@@ -197,6 +199,11 @@ export function GlobalVoiceFab() {
     }
   };
 
+  // Nascondi il FAB su /ricettario (ha già la barra Chef AI + Live Voice in basso) o quando la chat Copilot è aperta
+  if (isAssistantOpen || pathname?.startsWith("/ricettario")) {
+    return null;
+  }
+
   return (
     <aside
       ref={fabRef}
@@ -233,9 +240,9 @@ export function GlobalVoiceFab() {
             : "hover:scale-105 active:scale-95 hover:shadow-emerald-500/50"
         }`}
       >
-        {/* Alone pulsante animato discreto quando a riposo */}
+        {/* Anello statico discreto (evita animate-ping infinito su GPU/compositor iOS) */}
         {!isDragging && (
-          <span className="absolute inset-0 rounded-full bg-emerald-400 opacity-25 animate-ping -z-10 pointer-events-none" />
+          <span className="absolute -inset-1 rounded-full border border-emerald-400/35 -z-10 pointer-events-none" />
         )}
 
         {/* Icona delle stelline AI */}
