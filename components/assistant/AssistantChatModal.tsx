@@ -59,6 +59,7 @@ import type { AssistantMessage, ProposedAction, AssistantErrorDetails } from "@/
 import type { Product } from "@/types/firestore/productType";
 import { getEffectiveExpiryDate, toValidDate } from "@/lib/firestore/pantries";
 import { useOptionalPantryData } from "@/context/PantryDataContext";
+import { MarkdownRenderer } from "@/components/ui/MarkdownRenderer";
 import { Timestamp, doc, getDoc } from "firebase/firestore";
 
 /**
@@ -999,13 +1000,20 @@ export function AssistantChatModal({
                     </div>
                   ) : (
                     <div
-                      className={`rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                      className={`rounded-2xl px-4 py-3 text-sm leading-relaxed break-words ${
                         isUser
-                          ? "bg-emerald-600 text-white rounded-br-none shadow-sm"
+                          ? "whitespace-pre-wrap bg-emerald-600 text-white rounded-br-none shadow-sm"
                           : "bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 rounded-tl-none border border-zinc-200/60 dark:border-zinc-700/60 shadow-sm"
                       }`}
                     >
-                      {msg.content}
+                      {isUser ? (
+                        msg.content
+                      ) : (
+                        <MarkdownRenderer
+                          content={msg.content}
+                          className="text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_strong]:text-zinc-900 dark:[&_strong]:text-zinc-50"
+                        />
+                      )}
                     </div>
                   )}
 

@@ -42,6 +42,20 @@ This document serves as the persistent, chronological memory log for AI agents c
 
 ## 🪵 Modification Log
 
+### [2026-12-18 18:53 UTC] — Render Formatted Markdown in Assistant Copilot Replies
+- **Session / Task**: Fix raw Markdown syntax (e.g., literal `**bold**` markers) appearing in Assistente Dispensa replies, then commit, push on `v1`, and deploy to production.
+- **Agent / Author**: Antigravity
+- **Files Modified / Created**:
+  - `components/assistant/AssistantChatModal.tsx`: Rendered assistant replies (`!isUser`) with existing `MarkdownRenderer` (`components/ui/MarkdownRenderer.tsx`) instead of raw `{msg.content}`, moving `whitespace-pre-wrap` to user bubbles only and keeping bold contrast high in light/dark themes.
+- **Architectural & Design Decisions**:
+  - Reused the project's zero-dependency `MarkdownRenderer` (already used in `/ricettario` and `RecipeInlineDetail`) to keep formatting consistent across AI surfaces without adding bundle weight.
+- **Verification Performed**:
+  - `npm run typecheck`: Passed (0 errors)
+  - `npm run lint`: Passed (0 errors, 35 pre-existing warnings)
+  - `npm run build`: Passed (25/25 routes + Serwist `/sw.js`)
+- **Outstanding Notes & Next Steps**:
+  - Deployed to Vercel production (`https://pantry-ai-pink.vercel.app`) from branch `v1`.
+
 ### [2026-12-18 18:25 UTC] — Mobile (`390×844`) Live Browser Audit & P0–P3 AI/UX Fixes
 - **Session / Task**: Run live smartphone-viewport (`390×844`) exploration of PantryAI across all routes and AI features, diagnose errors from browser + server logs, author a prioritized remediation plan (`P0–P3`), implement all fixes, and re-verify live in mobile browser.
 - **Agent / Author**: Antigravity
