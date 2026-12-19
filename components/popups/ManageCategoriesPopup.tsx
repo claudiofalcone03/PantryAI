@@ -4,7 +4,9 @@ import React, { useState } from "react";
 import { X, Plus, Trash2, RotateCcw, Tag } from "lucide-react";
 import { updatePantryCategories, updatePantryCategoryIcons } from "@/lib/firestore/pantries";
 import { DEFAULT_PANTRY_CATEGORIES } from "@/types/firestore/pantryType";
-import { CATEGORY_FALLBACK_EMOJIS, ITEM_EMOJI_GROUPS } from "@/lib/utils/foodIcons";
+import { getCategoryIcon } from "@/lib/utils/foodIcons";
+import { FoodIcon } from "@/components/ui/FoodIcon";
+import { FoodIconPicker } from "@/components/ui/FoodIconPicker";
 
 interface ManageCategoriesPopupProps {
   isOpen: boolean;
@@ -222,7 +224,7 @@ export function ManageCategoriesPopup({
 
             <div className="flex flex-wrap gap-2 max-h-52 overflow-y-auto p-1">
               {currentCategories.map((cat) => {
-                const currentEmoji = categoryIcons[cat] || CATEGORY_FALLBACK_EMOJIS[cat] || "🏷️";
+                const currentIcon = getCategoryIcon(cat, categoryIcons[cat]);
                 const isPickingIcon = editingIconCat === cat;
 
                 return (
@@ -230,53 +232,21 @@ export function ManageCategoriesPopup({
                     key={cat}
                     className="relative inline-flex items-center gap-2 px-2.5 py-1.5 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700/60 rounded-xl text-sm font-medium text-zinc-800 dark:text-zinc-200 shadow-sm"
                   >
-                    {/* Pulsante Icona / Emoji Categoria */}
+                    {/* Pulsante Icona Categoria */}
                     <button
                       type="button"
                       disabled={isUpdating}
                       onClick={() => setEditingIconCat(isPickingIcon ? null : cat)}
                       title={`Modifica icona per ${cat}`}
-                      className="w-7 h-7 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-sm hover:scale-110 active:scale-95 transition-transform cursor-pointer shadow-2xs"
+                      aria-label={`Modifica icona per ${cat}`}
+                      className={`w-7 h-7 rounded-lg bg-white dark:bg-zinc-900 border flex items-center justify-center hover:scale-110 active:scale-95 transition-transform cursor-pointer shadow-2xs ${
+                        isPickingIcon
+                          ? "border-emerald-500 ring-2 ring-emerald-500/30"
+                          : "border-zinc-200 dark:border-zinc-700"
+                      }`}
                     >
-                      {currentEmoji}
+                      <FoodIcon icon={currentIcon} size={18} />
                     </button>
-
-                    {/* Popover Scelta Emoji */}
-                    {isPickingIcon && (
-                      <div className="absolute top-10 left-0 z-50 p-2.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl shadow-xl w-72 max-h-60 overflow-y-auto">
-                        <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-2 px-1">
-                          Scegli icona per {cat}:
-                        </div>
-                        {ITEM_EMOJI_GROUPS.map((group) => (
-                          <div key={group.id} className="mb-2.5 last:mb-1">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-1 mb-1">
-                              {group.title}
-                            </div>
-                            <div className="grid grid-cols-6 gap-1">
-                              {group.emojis.map((emoji) => (
-                                <button
-                                  key={`${group.id}-${emoji}`}
-                                  type="button"
-                                  onClick={() => handleSelectIcon(cat, emoji)}
-                                  className="w-8 h-8 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center text-base transition-transform active:scale-90"
-                                >
-                                  {emoji}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                        {categoryIcons[cat] && (
-                          <button
-                            type="button"
-                            onClick={() => handleResetIcon(cat)}
-                            className="w-full mt-2 py-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 text-center border-t border-zinc-100 dark:border-zinc-800 pt-1 cursor-pointer"
-                          >
-                            Ripristina icona default
-                          </button>
-                        )}
-                      </div>
-                    )}
 
                     <span>{cat}</span>
                     <button
@@ -295,6 +265,19 @@ export function ManageCategoriesPopup({
                 <p className="text-sm text-zinc-400 italic">Nessuna categoria attiva.</p>
               )}
             </div>
+
+            {/* Selettore Icona SVG in-flow (mai tagliato dallo scroll del contenitore categorie) */}
+            {editingIconCat && (
+              <FoodIconPicker
+                inline
+                selectedIcon={getCategoryIcon(editingIconCat, categoryIcons[editingIconCat])}
+                title={`Scegli icona per ${editingIconCat}`}
+                onSelect={(iconId) => handleSelectIcon(editingIconCat, iconId)}
+                onReset={categoryIcons[editingIconCat] ? () => handleResetIcon(editingIconCat) : undefined}
+                resetLabel="Ripristina icona default"
+                onClose={() => setEditingIconCat(null)}
+              />
+            )}
           </div>
 
           {/* Categorie suggerite rapide se mancanti */}

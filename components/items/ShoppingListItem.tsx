@@ -12,6 +12,7 @@ import {
 import { auth } from "@/lib/firebase";
 import { enqueueOfflineMutation } from "@/lib/offline/indexedDb";
 import { getFoodIcon } from "@/lib/utils/foodIcons";
+import { FoodIcon } from "@/components/ui/FoodIcon";
 import { ShoppingListItemNoteModal } from "@/components/popups/ShoppingListItemNoteModal";
 import { usePantryData } from "@/context/PantryDataContext";
 
@@ -325,11 +326,11 @@ export const ShoppingListItem = React.memo(function ShoppingListItem({
 
             {/* Icona alimento */}
             <div
-              className={`w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-lg shrink-0 select-none shadow-2xs transition-opacity ${
+              className={`w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center shrink-0 select-none shadow-2xs transition-opacity ${
                 isPurchased ? "opacity-65" : "opacity-100"
               }`}
             >
-              {foodEmoji}
+              <FoodIcon icon={foodEmoji} size={24} />
             </div>
 
             <div className="flex flex-col min-w-0 flex-1">

@@ -5,6 +5,7 @@ import { X, ShoppingBag, Plus, Minus, Check, Loader2 } from "lucide-react";
 import type { Product } from "@/types/firestore/productType";
 import type { ShoppingListItem as ShoppingListItemType } from "@/types/firestore/shoppingListItemType";
 import { getFoodIcon } from "@/lib/utils/foodIcons";
+import { FoodIcon } from "@/components/ui/FoodIcon";
 
 export interface CheckoutRestockItem {
   item: ShoppingListItemType;
@@ -125,8 +126,8 @@ export function CheckoutRestockModal({
                   className="flex items-center justify-between p-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-800/30 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0 pr-2">
-                    <div className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-800 flex items-center justify-center text-xl shrink-0 select-none shadow-2xs border border-zinc-100 dark:border-zinc-700/60">
-                      {emoji}
+                    <div className="w-10 h-10 rounded-xl bg-white dark:bg-zinc-800 flex items-center justify-center shrink-0 select-none shadow-2xs border border-zinc-100 dark:border-zinc-700/60">
+                      <FoodIcon icon={emoji} size={26} />
                     </div>
                     <div className="min-w-0">
                       <div className="font-semibold text-sm text-zinc-900 dark:text-zinc-100 truncate">

@@ -40,7 +40,8 @@ import {
 import { getEffectiveExpiryDate } from "@/lib/firestore/pantries";
 import type { DetectedProductItem } from "@/lib/genkit/types";
 import { enqueueOfflineMutation } from "@/lib/offline/indexedDb";
-import { CATEGORY_FALLBACK_EMOJIS } from "@/lib/utils/foodIcons";
+import { getCategoryIcon } from "@/lib/utils/foodIcons";
+import { FoodIcon } from "@/components/ui/FoodIcon";
 
 export default function InventarioPage() {
   const {
@@ -729,7 +730,7 @@ export default function InventarioPage() {
           {pantryCategories.map((cat) => {
             const count = categoryCounts[cat] || 0;
             const isSelected = selectedCategory === cat;
-            const emoji = pantryCategoryIcons[cat] || CATEGORY_FALLBACK_EMOJIS[cat] || "🏷️";
+            const categoryIcon = getCategoryIcon(cat, pantryCategoryIcons[cat]);
             return (
               <button
                 key={cat}
@@ -740,7 +741,7 @@ export default function InventarioPage() {
                     : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800"
                 }`}
               >
-                <span className="text-sm leading-none">{emoji}</span>
+                <FoodIcon icon={categoryIcon} size={16} />
                 <span>{cat}</span>
                 <span
                   className={`text-[10px] px-1.5 py-0.2 rounded-full ${

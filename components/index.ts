@@ -36,6 +36,8 @@ export { WebVitalTracker } from "./monitoring/WebVitalTracker";
 // UI & Skeletons
 export { Skeleton } from "./ui/Skeleton";
 export { MarkdownRenderer } from "./ui/MarkdownRenderer";
+export { FoodIcon } from "./ui/FoodIcon";
+export { FoodIconPicker } from "./ui/FoodIconPicker";
 export { CardSkeleton } from "./skeletons/CardSkeleton";
 export { PantryCardSkeleton } from "./skeletons/PantryCardSkeleton";
 export { ProductListItemSkeleton } from "./skeletons/ProductListItemSkeleton";

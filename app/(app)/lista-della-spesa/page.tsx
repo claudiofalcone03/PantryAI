@@ -15,7 +15,8 @@ import { ShoppingListItemSkeleton } from "@/components/skeletons/ShoppingListIte
 import { Skeleton } from "@/components/ui/Skeleton";
 import { AddToShoppingListDesktopModal } from "@/components/popups/AddToShoppingListDesktopModal";
 import { Search, Plus, Camera, Trash2 } from "lucide-react";
-import { CATEGORY_FALLBACK_EMOJIS } from "@/lib/utils/foodIcons";
+import { getCategoryIcon } from "@/lib/utils/foodIcons";
+import { FoodIcon } from "@/components/ui/FoodIcon";
 
 const BarcodeScannerPopup = dynamic(
   () => import("@/components/popups/BarcodeScannerPopup").then((mod) => mod.BarcodeScannerPopup),
@@ -27,6 +28,7 @@ export default function ListaSpesaPage() {
     currentPantryId,
     pantryName,
     pantryCategories,
+    pantryCategoryIcons,
     products,
     shoppingListItems: listItems,
     isLoadingShoppingList,
@@ -267,7 +269,7 @@ export default function ListaSpesaPage() {
                 Tutte
               </button>
               {categories.map((cat) => {
-                const emoji = CATEGORY_FALLBACK_EMOJIS[cat] || "🏷️";
+                const categoryIcon = getCategoryIcon(cat, pantryCategoryIcons[cat]);
                 return (
                   <button
                     type="button"
@@ -279,7 +281,7 @@ export default function ListaSpesaPage() {
                         : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800"
                     }`}
                   >
-                    <span className="text-sm leading-none">{emoji}</span>
+                    <FoodIcon icon={categoryIcon} size={16} />
                     <span>{cat}</span>
                   </button>
                 );

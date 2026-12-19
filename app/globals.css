@@ -78,7 +78,7 @@ dialog.pantry-modal {
   background: transparent;
   max-width: 100vw;
   max-height: 100dvh;
-  overflow: visible;
+  overflow: hidden;
 }
 
 dialog.pantry-modal:modal {

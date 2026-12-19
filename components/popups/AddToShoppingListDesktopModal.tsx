@@ -14,6 +14,7 @@ import type { Product } from "@/types/firestore/productType";
 import type { ShoppingListItem as ShoppingListItemType } from "@/types/firestore/shoppingListItemType";
 import { addProductToShoppingList } from "@/lib/firestore/shoppingList";
 import { getFoodIcon } from "@/lib/utils/foodIcons";
+import { FoodIcon } from "@/components/ui/FoodIcon";
 
 interface AddToShoppingListDesktopModalProps {
   isOpen: boolean;
@@ -179,7 +180,7 @@ export function AddToShoppingListDesktopModal({
             </div>
           ) : (
             filteredProducts.map((product) => {
-              const icon = product.productIcon || getFoodIcon(product.productName, product.productCategory);
+              const icon = getFoodIcon(product.productName, product.productCategory, product.productIcon);
               const isAlreadyInShopping = existingInShoppingSet.has(product.productId!) || addedIds.has(product.productId!);
               const isCurrentAdding = addingId === product.productId;
 
@@ -193,8 +194,8 @@ export function AddToShoppingListDesktopModal({
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-lg shrink-0">
-                      {icon}
+                    <div className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center shrink-0">
+                      <FoodIcon icon={icon} size={24} />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">

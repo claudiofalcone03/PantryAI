@@ -9,6 +9,7 @@ import { Timestamp } from "firebase/firestore";
 import { getEffectiveExpiryDate } from "@/lib/firestore/pantries";
 import { enqueueOfflineMutation } from "@/lib/offline/indexedDb";
 import { getFoodIcon } from "@/lib/utils/foodIcons";
+import { FoodIcon } from "@/components/ui/FoodIcon";
 import { usePantryData } from "@/context/PantryDataContext";
 
 interface ProductListItemProps {
@@ -262,7 +263,7 @@ export const ProductListItem = React.memo(function ProductListItem({
           }`}
           title={product.productCategory || "Alimento"}
         >
-          {foodEmoji}
+          <FoodIcon icon={foodEmoji} size={26} />
         </div>
 
         <div className="flex-1 min-w-0 flex flex-col justify-center">

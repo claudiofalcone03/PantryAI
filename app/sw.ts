@@ -16,7 +16,20 @@ const serwist = new Serwist({
   clientsClaim: true,
   navigationPreload: true,
   runtimeCaching: [
-    // Cache icone e manifest
+    // Cache permanente offline per le icone vettoriali alimenti/casa (Iconito + Fluent Flat)
+    {
+      matcher: ({ url }) => url.pathname.startsWith("/icons/food/"),
+      handler: new CacheFirst({
+        cacheName: "pantry-food-svg-icons",
+        plugins: [
+          new ExpirationPlugin({
+            maxEntries: 300,
+            maxAgeSeconds: 60 * 60 * 24 * 90, // 90 giorni
+          }),
+        ],
+      }),
+    },
+    // Cache icone app e manifest
     {
       matcher: ({ url }) => url.pathname.startsWith("/icons/") || url.pathname.endsWith(".webmanifest") || url.pathname.endsWith(".json"),
       handler: new StaleWhileRevalidate({

@@ -42,6 +42,42 @@ This document serves as the persistent, chronological memory log for AI agents c
 
 ## 🪵 Modification Log
 
+### [2026-12-19 14:59 UTC] — Fix Modal Background Scroll Bleed on iOS Safari & Deploy SVG Icon System
+- **Session / Task**: Prevent background page scrolling while `ModalDialog` bottom-sheets are open on iPhone/Safari (reported on `Modifica Prodotto`), fix iOS `type="date"` grid overflow next to `CO₂`, and commit/push/deploy both this fix and the offline SVG food/home icon system.
+- **Agent / Author**: Antigravity
+- **Files Modified / Created**:
+  - `app/globals.css`: Changed `dialog.pantry-modal` from `overflow: visible` to `overflow: hidden` so the `<dialog>` element forms a proper scroll container honoring `overscroll-behavior: contain` (per Modern Web Guidance `prevent-page-scroll-under-modal-dialog`).
+  - `components/ui/ModalDialog.tsx`: Added non-passive `touchmove` and `wheel` scroll-containment listeners on `document` scoped to the topmost open `<dialog>` (stopping iOS/Safari background scroll on backdrop, header/footer, non-overflowing bodies, and scroll boundaries while keeping inner scrollables like `FoodIconPicker` smooth and never mutating `html`/`body` overflow or position).
+  - `components/popups/ProductEditPopup.tsx`: Added `min-w-0` on the `Scadenza` / `CO₂` 2-column grid cells and `min-w-0 max-w-full appearance-none` on `input[type="date"]` to prevent horizontal overlap on iOS Safari.
+- **Architectural & Design Decisions**:
+  - Followed Modern Web Guidance (`prevent-page-scroll-under-modal-dialog` / `dialog`): fixed CSS scroll container establishment on `dialog:modal` + `::backdrop` and paired it with a lightweight touch/wheel boundary guard for iOS Safari without mutating `html`/`body` `overflow` or `position` (avoiding layout shift, scroll jump, and sticky-header breakage).
+- **Verification Performed**:
+  - `npm run typecheck`: Passed (0 errors)
+  - `npm run lint`: Passed (0 errors, 35 pre-existing warnings)
+  - `npm run build`: Passed (25/25 routes + Serwist `/sw.js`)
+- **Outstanding Notes & Next Steps**:
+  - Pushing and deploying both the SVG food/home icon system and the modal scroll-lock fix to Vercel Production (`https://pantry-ai-pink.vercel.app`) from branch `v1`.
+
+### [2026-12-18 19:11 UTC] — Hybrid Offline SVG Food & Home Icon System (Iconito Food + Fluent Emoji Flat)
+- **Session / Task**: Replace native OS emojis for food and household items with a curated hybrid open-source SVG icon system (Option 1: Iconito Food + Fluent Emoji Flat, both MIT) implemented locally only (no git commit/push).
+- **Agent / Author**: Antigravity
+- **Files Modified / Created**:
+  - `public/icons/food/iconito/*.svg` (120 SVGs), `public/icons/food/fluent/*.svg` (95 SVGs), `public/icons/food/LICENSE.txt`: Exported 215 MIT-licensed vector SVG assets locally (`468 KB` total, zero external CDN dependency, zero JS bundle bloat).
+  - `app/sw.ts`: Added dedicated `CacheFirst` runtime caching rule (`pantry-food-svg-icons`, `maxEntries: 300`, 90-day TTL) for `/icons/food/` before the generic `/icons/` rule.
+  - `lib/utils/foodIcons.ts`: Rebuilt with `FOOD_ICON_REGISTRY` (215 typed icons with Italian labels/tags), `ITEM_ICON_GROUPS`, `EMOJI_TO_ICON_ID`, upgraded `FOOD_ICON_KEYWORDS` (multi-word + longest-first matching to prevent false substrings like `zucchina`/`zucca` or `latte`/`te`), `CATEGORY_FALLBACK_ICONS`, `getCategoryIcon`, `resolveFoodIconAsset`, and smart backward-compatible `getFoodIcon` (auto-upgrades legacy generic Firestore emojis to precise Iconito/Fluent SVGs while preserving custom overrides).
+  - `components/ui/FoodIcon.tsx` (NEW) & `components/ui/FoodIconPicker.tsx` (NEW) & `components/index.ts`: Created reusable `FoodIcon` (`next/image` `unoptimized` with emoji fallback) and searchable `FoodIconPicker` (with `inline` mode for scrollable dialogs).
+  - `components/items/ProductListItem.tsx`, `components/items/ShoppingListItem.tsx`, `components/popups/ProductAddPopup.tsx`, `components/popups/ProductEditPopup.tsx`, `components/popups/ManageCategoriesPopup.tsx`, `components/popups/CheckoutRestockModal.tsx`, `components/popups/AddToShoppingListDesktopModal.tsx`, `app/(app)/inventario/page.tsx`, `app/(app)/lista-della-spesa/page.tsx`: Wired `FoodIcon` and `FoodIconPicker` across all product cards, category pills (including custom `pantryCategoryIcons` on shopping list), and creation/edit/restock modals.
+- **Architectural & Design Decisions**:
+  - Stored SVGs as static files under `public/icons/food/` rendered via `<Image unoptimized />` instead of inlining ~450 KB of SVG markup into JS bundles, preserving fast mobile scrolling (1 DOM node per icon), avoiding SVG `<defs>` ID collisions, and enabling offline Serwist caching.
+  - Preserved full Firestore backward compatibility so existing products with legacy Unicode emojis in `productIcon` or `pantryCategoryIcons` render seamlessly as SVGs without requiring a database migration.
+- **Verification Performed**:
+  - Custom registry & semantic integrity script: Passed (`215/215` SVG files verified on disk, `13/13` semantic and legacy-upgrade assertions passed).
+  - `npm run typecheck`: Passed (0 errors).
+  - `npm run lint`: Passed (0 errors, 35 pre-existing warnings).
+  - `npm run build`: Passed (all routes + Serwist `/sw.js`).
+- **Outstanding Notes & Next Steps**:
+  - Changes left uncommitted locally as explicitly requested by the user (`"implementala solamente in locale poi ci penso io a pushare"`).
+
 ### [2026-12-18 18:53 UTC] — Render Formatted Markdown in Assistant Copilot Replies
 - **Session / Task**: Fix raw Markdown syntax (e.g., literal `**bold**` markers) appearing in Assistente Dispensa replies, then commit, push on `v1`, and deploy to production.
 - **Agent / Author**: Antigravity
