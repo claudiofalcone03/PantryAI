@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
   Bookmark,
   Sparkles,
   Clock,
   Users,
+  ChevronLeft,
   ChevronRight,
   BookmarkPlus,
   RefreshCw,
@@ -46,6 +47,8 @@ export function RecipeCarousel({
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<QuickFilter>("all");
   const [viewMode, setViewMode] = useState<"carousel" | "grid">("carousel");
+  const carouselRef = useRef<HTMLDivElement | null>(null);
+  const [scrollBounds, setScrollBounds] = useState({ canLeft: false, canRight: false });
 
   // Calcolo disponibilità ingredienti in dispensa con fuzzy matching per ciascuna ricetta
   const getPantryStats = useMemo(() => {
@@ -108,24 +111,63 @@ export function RecipeCarousel({
     setActiveFilter("all");
   };
 
+  useEffect(() => {
+    const el = carouselRef.current;
+    if (!el || viewMode !== "carousel") return;
+
+    const updateScrollBounds = () => {
+      const canLeft = el.scrollLeft > 4;
+      const canRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+      setScrollBounds((prev) =>
+        prev.canLeft === canLeft && prev.canRight === canRight
+          ? prev
+          : { canLeft, canRight }
+      );
+    };
+
+    const rafId = window.requestAnimationFrame(updateScrollBounds);
+    el.addEventListener("scroll", updateScrollBounds, { passive: true });
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(updateScrollBounds)
+        : null;
+    resizeObserver?.observe(el);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      el.removeEventListener("scroll", updateScrollBounds);
+      resizeObserver?.disconnect();
+    };
+  }, [viewMode, filteredList.length]);
+
+  const scrollCarousel = useCallback((direction: "left" | "right") => {
+    const el = carouselRef.current;
+    if (!el) return;
+    const step = Math.max(260, Math.round(el.clientWidth * 0.75));
+    el.scrollBy({
+      left: direction === "left" ? -step : step,
+      behavior: "smooth",
+    });
+  }, []);
+
   return (
-    <div className="w-full mb-4">
+    <div className="w-full min-w-0 mb-4">
       {/* Tab Selector & Controlli Superiori */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
-        <div className="flex items-center gap-1.5 p-1 bg-zinc-100 dark:bg-zinc-800/80 rounded-2xl border border-zinc-200 dark:border-zinc-700/60">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3 px-0.5 min-w-0">
+        <div className="flex items-center gap-1 p-1 bg-zinc-100 dark:bg-zinc-800/80 rounded-2xl border border-zinc-200 dark:border-zinc-700/60 max-w-full min-w-0 overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-hide">
           <button
             type="button"
             onClick={() => {
               setActiveTab("saved");
               setActiveFilter("all");
             }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
               activeTab === "saved"
                 ? "bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-400 shadow-xs"
                 : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
             }`}
           >
-            <Bookmark className="w-3.5 h-3.5 fill-current" />
+            <Bookmark className="w-3.5 h-3.5 fill-current shrink-0" />
             <span>Le mie ricette</span>
             <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
               {savedRecipes.length}
@@ -138,13 +180,13 @@ export function RecipeCarousel({
               setActiveTab("anti_waste");
               setActiveFilter("all");
             }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
               activeTab === "anti_waste"
                 ? "bg-white dark:bg-zinc-900 text-amber-700 dark:text-amber-400 shadow-xs"
                 : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+            <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
             <span>Idee Anti-Spreco</span>
             <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
               {antiWasteRecipes.length}
@@ -221,7 +263,7 @@ export function RecipeCarousel({
           </div>
 
           {/* Chip Filtri Rapidi */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-hide text-xs">
+          <div className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain pb-1 -mx-3 px-3 sm:mx-0 sm:px-0 horizontal-scroll-fade scrollbar-hide text-xs">
             <button
               type="button"
               onClick={() => setActiveFilter("all")}
@@ -289,11 +331,11 @@ export function RecipeCarousel({
 
       {/* Caricamento Idee Anti-Spreco */}
       {loadingAntiWaste && activeTab === "anti_waste" && baseList.length === 0 ? (
-        <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide">
+        <div className="flex gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 scrollbar-hide">
           {[1, 2, 3].map((i) => (
             <div
               key={i}
-              className="min-w-[240px] max-w-[260px] h-36 rounded-3xl bg-zinc-100 dark:bg-zinc-800 animate-pulse p-4 border border-zinc-200 dark:border-zinc-700/50"
+              className="w-[min(255px,calc(100%-1.75rem))] sm:w-[255px] shrink-0 h-36 rounded-3xl bg-zinc-100 dark:bg-zinc-800 animate-pulse p-4 border border-zinc-200 dark:border-zinc-700/50"
             />
           ))}
         </div>
@@ -349,29 +391,47 @@ export function RecipeCarousel({
         </div>
       ) : (
         /* Visualizzazione Ricette: Carosello Orizzontale o Griglia */
-        <div
-          className={
-            viewMode === "grid"
-              ? "grid grid-cols-1 sm:grid-cols-2 gap-3"
-              : "flex gap-3 overflow-x-auto pb-2 scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0"
-          }
-        >
-          {filteredList.map((rec, idx) => {
-            const isSelected = selectedRecipeId === (rec.recipeId || `recipe-${idx}`);
-            const pantryStats = getPantryStats(rec);
+        <div className="relative min-w-0">
+          {viewMode === "carousel" && scrollBounds.canLeft && (
+            <button
+              type="button"
+              onClick={() => scrollCarousel("left")}
+              aria-label="Scorri ricette a sinistra"
+              title="Scorri a sinistra"
+              className="hidden sm:flex items-center justify-center absolute left-1 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white/95 dark:bg-zinc-900/95 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 shadow-md hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300 transition-all cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          )}
 
-            return (
-              <div
-                key={rec.recipeId || idx}
-                onClick={() => onSelectRecipe(rec)}
-                className={`p-4 rounded-3xl border transition-all cursor-pointer flex flex-col justify-between select-none ${
-                  viewMode === "carousel" ? "min-w-[250px] max-w-[270px] shrink-0" : "w-full"
-                } ${
-                  isSelected
-                    ? "bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-500 dark:border-emerald-500 shadow-md shadow-emerald-500/10 scale-[1.01]"
-                    : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 hover:shadow-xs"
-                }`}
-              >
+          <div
+            ref={viewMode === "carousel" ? carouselRef : undefined}
+            data-fade-left={viewMode === "carousel" && scrollBounds.canLeft ? "true" : undefined}
+            data-fade-right={viewMode === "carousel" && scrollBounds.canRight ? "true" : undefined}
+            className={
+              viewMode === "grid"
+                ? "grid grid-cols-1 sm:grid-cols-2 gap-3"
+                : "flex gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain snap-x snap-proximity horizontal-scroll-fade scrollbar-hide -mx-3 px-3 scroll-px-3 py-1 pb-2.5 sm:mx-0 sm:px-0 sm:scroll-px-8"
+            }
+          >
+            {filteredList.map((rec, idx) => {
+              const isSelected = selectedRecipeId === (rec.recipeId || `recipe-${idx}`);
+              const pantryStats = getPantryStats(rec);
+
+              return (
+                <div
+                  key={rec.recipeId || idx}
+                  onClick={() => onSelectRecipe(rec)}
+                  className={`p-4 rounded-3xl border transition-all cursor-pointer flex flex-col justify-between select-none ${
+                    viewMode === "carousel"
+                      ? "w-[min(265px,calc(100%-1.75rem))] sm:w-[265px] shrink-0 snap-start"
+                      : "w-full min-w-0"
+                  } ${
+                    isSelected
+                      ? "bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-500 dark:border-emerald-500 ring-1 ring-emerald-500/25 shadow-md shadow-emerald-500/10"
+                      : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 hover:shadow-xs"
+                  }`}
+                >
                 <div>
                   {/* Badge & Condivisione */}
                   <div className="flex items-center justify-between gap-1 mb-2">
@@ -447,9 +507,22 @@ export function RecipeCarousel({
                     <ChevronRight className="w-3.5 h-3.5" />
                   </span>
                 </div>
-              </div>
-            );
-          })}
+                </div>
+              );
+            })}
+          </div>
+
+          {viewMode === "carousel" && scrollBounds.canRight && (
+            <button
+              type="button"
+              onClick={() => scrollCarousel("right")}
+              aria-label="Scorri ricette a destra"
+              title="Scorri a destra"
+              className="hidden sm:flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white/95 dark:bg-zinc-900/95 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 shadow-md hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300 transition-all cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          )}
         </div>
       )}
     </div>

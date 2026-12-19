@@ -71,6 +71,68 @@ body {
   display: none;
 }
 
+/* Sfumatura dinamica ai bordi sui caroselli orizzontali (Modern Web Guidance) */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.horizontal-scroll-fade {
+  --fade-size: 1.75rem;
+  --fade-start: 0px;
+  --fade-end: 0px;
+  transition: --fade-start 0.2s ease, --fade-end 0.2s ease;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    black var(--fade-start),
+    black calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    black var(--fade-start),
+    black calc(100% - var(--fade-end)),
+    transparent 100%
+  );
+}
+
+.horizontal-scroll-fade[data-fade-left="true"] {
+  --fade-start: var(--fade-size);
+}
+
+.horizontal-scroll-fade[data-fade-right="true"] {
+  --fade-end: var(--fade-size);
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+  .horizontal-scroll-fade {
+    animation: mwg-reveal-fade-start linear both, mwg-hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+}
+
+@keyframes mwg-reveal-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes mwg-hide-fade-end {
+  from {
+    --fade-end: var(--fade-size);
+  }
+}
+
 /* Modali native <dialog> con contenimento scroll (Modern Web Guidance) */
 dialog.pantry-modal {
   padding: 0;

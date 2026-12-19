@@ -146,7 +146,7 @@ export function RecipeInlineDetail({
   };
 
   return (
-    <div className="bg-white dark:bg-zinc-900 border border-emerald-500/30 dark:border-emerald-500/20 rounded-3xl p-5 shadow-lg shadow-emerald-500/5 mb-5 animate-in fade-in zoom-in-95 duration-200">
+    <div className="bg-white dark:bg-zinc-900 border border-emerald-500/30 dark:border-emerald-500/20 rounded-3xl p-4 sm:p-5 shadow-lg shadow-emerald-500/5 mb-5 animate-in fade-in zoom-in-95 duration-200 w-full min-w-0 overflow-x-clip">
       {/* Header Ricetta */}
       <div className="flex items-start justify-between gap-3 pb-4 border-b border-zinc-100 dark:border-zinc-800">
         <div className="min-w-0">
@@ -174,7 +174,7 @@ export function RecipeInlineDetail({
             )}
           </div>
 
-          <h2 className="text-xl font-bold text-zinc-900 dark:text-zinc-100 leading-snug">
+          <h2 className="text-xl font-bold text-zinc-900 dark:text-zinc-100 leading-snug break-words">
             {recipe.recipeTitle}
           </h2>
 
@@ -225,7 +225,7 @@ export function RecipeInlineDetail({
       {/* Due Colonne: Ingredienti e Preparazione */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-5">
         {/* Ingredienti */}
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-sm font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200">
               Ingredienti ({recipe.recipeIngredients.length})
@@ -270,7 +270,7 @@ export function RecipeInlineDetail({
                 <div
                   key={idx}
                   onClick={() => toggleIngredientCheck(idx)}
-                  className={`flex items-center justify-between p-2.5 rounded-xl border text-sm cursor-pointer transition-colors ${
+                  className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-sm cursor-pointer transition-colors min-w-0 ${
                     isChecked
                       ? "bg-zinc-100/60 dark:bg-zinc-800/40 border-zinc-200 dark:border-zinc-800 text-zinc-400 dark:text-zinc-500 line-through"
                       : "bg-zinc-50 dark:bg-zinc-800/60 border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:border-emerald-300"
@@ -289,23 +289,23 @@ export function RecipeInlineDetail({
                     <span className="font-medium truncate">{ing.name}</span>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 max-w-[50%]">
                     {/* Badge Dispensa */}
                     {inPantry ? (
                       <span
-                        className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/50"
+                        className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/50 shrink-0"
                         title={pantryMatch.matchedProducts[idx] ? `In dispensa: ${pantryMatch.matchedProducts[idx]?.productName}` : undefined}
                       >
                         In dispensa
                       </span>
                     ) : (
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400">
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-zinc-200/60 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 shrink-0">
                         Mancante
                       </span>
                     )}
 
                     {ing.quantity && (
-                      <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                      <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 truncate">
                         {ing.quantity}
                       </span>
                     )}
@@ -340,7 +340,7 @@ export function RecipeInlineDetail({
         </div>
 
         {/* Preparazione */}
-        <div>
+        <div className="min-w-0">
           <h3 className="text-sm font-bold uppercase tracking-wider text-zinc-800 dark:text-zinc-200 mb-3">
             Preparazione Passaggio per Passaggio
           </h3>

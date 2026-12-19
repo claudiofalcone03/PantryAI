@@ -42,6 +42,24 @@ This document serves as the persistent, chronological memory log for AI agents c
 
 ## 🪵 Modification Log
 
+### [2026-12-19 22:55 UTC] — Fix Horizontal Scroll & Overflow on `/ricettario`
+- **Session / Task**: Fix unintended page-level horizontal overflow and improve intentional horizontal carousel/chip scrolling UX on `/ricettario` across mobile and desktop.
+- **Agent / Author**: Antigravity
+- **Files Modified / Created**:
+  - `app/(app)/ricettario/page.tsx`: Constrained root container (`min-w-0 w-full max-h-[100dvh]`), added `min-w-0` on header title wrapper (fixing broken `truncate` in flex), changed invalid `xs:inline` to `sm:inline` on `"Piano Pasti"`, locked `<main>` to `overflow-y-auto overflow-x-hidden min-w-0` with `w-full min-w-0` on both sections, removed `-mx-2` from the chat scroll container and added `overflow-x-hidden overscroll-y-contain min-w-0`, and added `min-w-0 break-words` on chat rows/bubbles.
+  - `components/recipes/RecipeCarousel.tsx`: Replaced `-mx-4 px-4` (which overflowed `<main className="p-3">` by 8px on mobile) with exact `-mx-3 px-3`, isolated horizontal scrollers (`overflow-x-auto overflow-y-hidden overscroll-x-contain snap-x snap-proximity`), removed clipping `scale-[1.01]` in favor of `ring-1`, sized carousel cards responsively (`w-[min(265px,calc(100%-1.75rem))] sm:w-[265px] shrink-0 snap-start`), added `shrink-0` to skeleton cards, made the tab switcher safe on narrow viewports, and added smooth desktop `<` / `>` scroll buttons + edge fade state via passive scroll + `ResizeObserver` callbacks.
+  - `components/recipes/RecipeInlineDetail.tsx`: Added `w-full min-w-0 overflow-x-clip` on card root, `min-w-0` on both 2-column grid tracks, `break-words` on title, and bounded ingredient quantity truncation with `gap-2`.
+  - `components/ui/MarkdownRenderer.tsx` & `components/memory/TraceabilityBadge.tsx`: Added `[overflow-wrap:anywhere] min-w-0 max-w-full` and `break-words` on inline code, plus `max-w-full` and `flex-wrap` on `TraceabilityBadge` so long strings/badges never widen chat bubbles.
+  - `app/globals.css`: Added `.horizontal-scroll-fade` with registered `@property --fade-start` / `--fade-end`, progressive `animation-timeline: scroll(self inline)`, and `[data-fade-left]` / `[data-fade-right]` fallback (per Modern Web Guidance `scrollability-affordance-hints`).
+- **Architectural & Design Decisions**:
+  - Eliminated root causes of horizontal overflow (`-mx-4` vs `p-3`, implicit `overflow-x: auto` on `overflow-y: auto` `<main>`, missing `min-w-0` on flex/grid children) rather than merely hiding overflow, while upgrading the carousel with scroll-snap, `overscroll-x-contain`, dynamic edge fades, and accessible desktop scroll controls.
+- **Verification Performed**:
+  - `npm run typecheck`: Passed (0 errors)
+  - `npm run lint`: Passed (0 errors, 35 pre-existing warnings)
+  - `npm run build`: Passed (25/25 routes + Serwist `/sw.js`)
+- **Outstanding Notes & Next Steps**:
+  - Changes left uncommitted locally (awaiting explicit user request before committing/pushing/deploying).
+
 ### [2026-12-19 22:36 UTC] — Fix Meal Plan Modal Scroll Bleed & Top-Layer Stacking on Mobile/iOS
 - **Session / Task**: Fix background page scrolling when opening meal-plan modals (specifically `MealDetailModal` on `/piano-settimanale` on iPhone/PWA), then commit, push to `v1`, and deploy to production.
 - **Agent / Author**: Antigravity

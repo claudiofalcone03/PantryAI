@@ -60,7 +60,7 @@ export function MarkdownRenderer({
         parts.push(
           <code
             key={`${match.index}-c`}
-            className={`px-1 py-0.5 rounded text-[11px] font-mono ${
+            className={`px-1 py-0.5 rounded text-[11px] font-mono break-words ${
               isUser
                 ? "bg-emerald-700/60 text-white"
                 : "bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border border-zinc-200/50 dark:border-zinc-700/50"
@@ -245,7 +245,7 @@ export function MarkdownRenderer({
 
   return (
     <div
-      className={`text-xs sm:text-sm leading-relaxed break-words ${className}`}
+      className={`text-xs sm:text-sm leading-relaxed min-w-0 max-w-full break-words [overflow-wrap:anywhere] ${className}`}
     >
       {blocks}
     </div>

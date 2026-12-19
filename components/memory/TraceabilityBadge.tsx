@@ -27,7 +27,7 @@ export function TraceabilityBadge({
   }
 
   return (
-    <div className={`inline-block ${className}`}>
+    <div className={`inline-block max-w-full ${className}`}>
       <button
         type="button"
         onClick={() => setIsExpanded((prev) => !prev)}
@@ -45,7 +45,7 @@ export function TraceabilityBadge({
 
       {isExpanded && (
         <div className="mt-2 p-3 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-2xl text-xs space-y-2 animate-in fade-in slide-in-from-top-1 duration-150">
-          <div className="flex items-center justify-between gap-2 border-b border-emerald-200/60 dark:border-emerald-800/40 pb-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/60 dark:border-emerald-800/40 pb-1.5">
             <span className="font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <span>Principi applicati da ZenChef</span>

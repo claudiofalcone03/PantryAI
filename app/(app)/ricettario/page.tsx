@@ -693,7 +693,7 @@ export default function RicettarioPage() {
   };
 
   return (
-    <div className="relative flex-1 flex flex-col min-h-0 h-full max-h-screen overflow-hidden bg-zinc-50 dark:bg-zinc-950">
+    <div className="relative flex-1 flex flex-col min-w-0 w-full min-h-0 h-full max-h-[100dvh] overflow-hidden bg-zinc-50 dark:bg-zinc-950">
       {/* Ambient Glow quando Live Chef è attivo */}
       {isLiveActive && (
         <div
@@ -715,7 +715,7 @@ export default function RicettarioPage() {
             <div className="w-10 h-10 rounded-2xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-200 dark:border-emerald-900/50">
               <ChefHat className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100 truncate">
                 Ricettario & Chef AI
               </h1>
@@ -733,7 +733,7 @@ export default function RicettarioPage() {
               title="Apri il Piano Pasti Settimanale"
             >
               <CalendarDays className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="hidden xs:inline">Piano Pasti</span>
+              <span className="hidden sm:inline">Piano Pasti</span>
             </Link>
 
             {isLiveActive && (
@@ -752,9 +752,9 @@ export default function RicettarioPage() {
       </header>
 
       {/* Main Content - UNICA AREA CHE SCORRE */}
-      <main className="flex-1 min-h-0 overflow-y-auto w-full max-w-4xl mx-auto p-3 sm:p-4 flex flex-col z-1 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-6">
+      <main className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden w-full max-w-4xl mx-auto p-3 sm:p-4 flex flex-col z-1 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-6">
         {/* PARTE ALTA: Carosello di Ricette */}
-        <section aria-label="Carosello Ricettario">
+        <section aria-label="Carosello Ricettario" className="w-full min-w-0 shrink-0">
           <RecipeCarousel
             savedRecipes={savedRecipes}
             antiWasteRecipes={antiWasteRecipes}
@@ -782,21 +782,21 @@ export default function RicettarioPage() {
         </section>
 
         {/* PARTE BASSA: Chatbot Conversazionale / Chef AI */}
-        <section aria-label="Chatbot Chef AI" className="flex-1 flex flex-col mt-2">
-          <div className="flex items-center justify-between pb-2 mb-3 border-b border-zinc-200/60 dark:border-zinc-800/60">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+        <section aria-label="Chatbot Chef AI" className="flex-1 flex flex-col w-full min-w-0 mt-2">
+          <div className="flex items-center justify-between gap-2 pb-2 mb-3 border-b border-zinc-200/60 dark:border-zinc-800/60 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-300 truncate">
                 Assistente Chef AI
               </h2>
             </div>
-            <span className="text-[11px] text-zinc-400">{modelName}</span>
+            <span className="text-[11px] text-zinc-400 truncate max-w-[45%] shrink-0">{modelName}</span>
           </div>
 
           {/* Contenitore Messaggi Scrollabile */}
           <div
             ref={chatScrollRef}
-            className="flex-1 overflow-y-auto space-y-3 min-h-[200px] max-h-[500px] p-2 -mx-2 rounded-2xl bg-zinc-100/40 dark:bg-zinc-900/30 border border-zinc-200/50 dark:border-zinc-800/50"
+            className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-contain space-y-3 min-h-[200px] max-h-[500px] p-2.5 sm:p-3 rounded-2xl bg-zinc-100/40 dark:bg-zinc-900/30 border border-zinc-200/50 dark:border-zinc-800/50"
           >
             {messages.length === 0 && (
               <div className="flex flex-col items-center justify-center h-48 text-zinc-400 text-xs text-center px-4">
@@ -817,10 +817,10 @@ export default function RicettarioPage() {
               return (
                 <div
                   key={idx}
-                  className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"} animate-in fade-in slide-in-from-bottom-2 duration-200`}
+                  className={`flex flex-col w-full min-w-0 ${msg.role === "user" ? "items-end" : "items-start"} animate-in fade-in slide-in-from-bottom-2 duration-200`}
                 >
                   <div
-                    className={`px-4 py-3 max-w-[90%] sm:max-w-[85%] rounded-2xl shadow-xs relative ${
+                    className={`px-4 py-3 max-w-[90%] sm:max-w-[85%] min-w-0 break-words rounded-2xl shadow-xs relative ${
                       msg.role === "user"
                         ? "bg-emerald-600 text-white rounded-br-none"
                         : "bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 rounded-tl-none"
