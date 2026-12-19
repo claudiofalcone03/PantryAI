@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useId } from "react";
 import {
   X,
   ShoppingCart,
@@ -14,6 +14,7 @@ import {
 import type { WeeklyMealPlan } from "@/types/firestore/mealPlanType";
 import type { Product } from "@/types/firestore/productType";
 import { addRawItemToShoppingList } from "@/lib/firestore/shoppingList";
+import { ModalDialog } from "@/components/ui/ModalDialog";
 
 interface WeeklyShoppingReviewModalProps {
   isOpen: boolean;
@@ -40,6 +41,7 @@ export const WeeklyShoppingReviewModal: React.FC<WeeklyShoppingReviewModalProps>
   pantryProducts,
   pantryId,
 }) => {
+  const titleId = useId();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [filterMode, setFilterMode] = useState<"all" | "missing" | "available">("missing");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -186,111 +188,116 @@ export const WeeklyShoppingReviewModal: React.FC<WeeklyShoppingReviewModalProps>
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div
-        className="w-full max-w-xl bg-card rounded-3xl shadow-2xl border border-border flex flex-col max-h-[90vh] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header modale */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-              <ShoppingCart className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-lg font-bold text-foreground">
-                Spesa per la Settimana
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Incrocia i pasti pianificati con le giacenze attuali in dispensa
-              </p>
-            </div>
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy={titleId}
+      maxWidthClass="sm:max-w-xl"
+    >
+      {/* Header modale */}
+      <div className="shrink-0 flex items-center justify-between px-5 sm:px-6 py-4 border-b border-zinc-200/80 dark:border-zinc-800">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <ShoppingCart className="w-5 h-5" />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div>
+            <h1
+              id={titleId}
+              className="text-lg font-bold text-zinc-900 dark:text-zinc-100"
+            >
+              Spesa per la Settimana
+            </h1>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Incrocia i pasti pianificati con le giacenze attuali in dispensa
+            </p>
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Chiudi revisione spesa"
+          className="p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
 
-        {/* Banner statistiche / contatori */}
-        <div className="grid grid-cols-3 divide-x divide-border border-b border-border bg-muted/20">
-          <button
-            type="button"
-            onClick={() => setFilterMode("missing")}
-            className={`py-3 px-2 text-center transition-colors ${
-              filterMode === "missing" ? "bg-card shadow-xs font-semibold" : "hover:bg-muted/40"
-            }`}
-          >
-            <span className="block text-base font-bold text-rose-600 dark:text-rose-400">
-              {missingCount}
-            </span>
-            <span className="text-[11px] text-muted-foreground">Da Acquistare</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setFilterMode("available")}
-            className={`py-3 px-2 text-center transition-colors ${
-              filterMode === "available" ? "bg-card shadow-xs font-semibold" : "hover:bg-muted/40"
-            }`}
-          >
-            <span className="block text-base font-bold text-emerald-600 dark:text-emerald-400">
-              {inPantryCount}
-            </span>
-            <span className="text-[11px] text-muted-foreground">In Dispensa</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setFilterMode("all")}
-            className={`py-3 px-2 text-center transition-colors ${
-              filterMode === "all" ? "bg-card shadow-xs font-semibold" : "hover:bg-muted/40"
-            }`}
-          >
-            <span className="block text-base font-bold text-foreground">
-              {aggregatedIngredients.length}
-            </span>
-            <span className="text-[11px] text-muted-foreground">Totale Articoli</span>
-          </button>
-        </div>
-
-        {/* Toolbar filtri e selezione */}
-        <div className="px-6 py-2.5 bg-muted/40 border-b border-border flex items-center justify-between text-xs">
-          <span className="text-muted-foreground">
-            Selezionati: <b className="text-foreground">{selectedIds.size}</b> su {filteredItems.length}
+      {/* Banner statistiche / contatori */}
+      <div className="shrink-0 grid grid-cols-3 divide-x divide-zinc-200 dark:divide-zinc-800 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50">
+        <button
+          type="button"
+          onClick={() => setFilterMode("missing")}
+          className={`py-3 px-2 text-center transition-colors cursor-pointer ${
+            filterMode === "missing" ? "bg-white dark:bg-zinc-900 shadow-xs font-semibold" : "hover:bg-zinc-100/70 dark:hover:bg-zinc-800/40"
+          }`}
+        >
+          <span className="block text-base font-bold text-rose-600 dark:text-rose-400">
+            {missingCount}
           </span>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleSelectAllMissing}
-              className="text-primary hover:underline font-medium"
-            >
-              Solo mancanti
-            </button>
-            <span className="text-border">|</span>
-            <button
-              type="button"
-              onClick={handleSelectAll}
-              className="text-muted-foreground hover:text-foreground font-medium"
-            >
-              Tutti
-            </button>
-            <span className="text-border">|</span>
-            <button
-              type="button"
-              onClick={handleDeselectAll}
-              className="text-muted-foreground hover:text-foreground font-medium"
-            >
-              Deseleziona
-            </button>
-          </div>
-        </div>
+          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">Da Acquistare</span>
+        </button>
 
-        {/* Lista degli ingredienti */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-2">
+        <button
+          type="button"
+          onClick={() => setFilterMode("available")}
+          className={`py-3 px-2 text-center transition-colors cursor-pointer ${
+            filterMode === "available" ? "bg-white dark:bg-zinc-900 shadow-xs font-semibold" : "hover:bg-zinc-100/70 dark:hover:bg-zinc-800/40"
+          }`}
+        >
+          <span className="block text-base font-bold text-emerald-600 dark:text-emerald-400">
+            {inPantryCount}
+          </span>
+          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">In Dispensa</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFilterMode("all")}
+          className={`py-3 px-2 text-center transition-colors cursor-pointer ${
+            filterMode === "all" ? "bg-white dark:bg-zinc-900 shadow-xs font-semibold" : "hover:bg-zinc-100/70 dark:hover:bg-zinc-800/40"
+          }`}
+        >
+          <span className="block text-base font-bold text-zinc-900 dark:text-zinc-100">
+            {aggregatedIngredients.length}
+          </span>
+          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">Totale Articoli</span>
+        </button>
+      </div>
+
+      {/* Toolbar filtri e selezione */}
+      <div className="shrink-0 px-5 sm:px-6 py-2.5 bg-zinc-50/90 dark:bg-zinc-800/40 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between text-xs">
+        <span className="text-zinc-500 dark:text-zinc-400">
+          Selezionati: <b className="text-zinc-900 dark:text-zinc-100">{selectedIds.size}</b> su {filteredItems.length}
+        </span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={handleSelectAllMissing}
+            className="text-emerald-600 dark:text-emerald-400 hover:underline font-medium cursor-pointer"
+          >
+            Solo mancanti
+          </button>
+          <span className="text-zinc-300 dark:text-zinc-700">|</span>
+          <button
+            type="button"
+            onClick={handleSelectAll}
+            className="text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 font-medium cursor-pointer"
+          >
+            Tutti
+          </button>
+          <span className="text-zinc-300 dark:text-zinc-700">|</span>
+          <button
+            type="button"
+            onClick={handleDeselectAll}
+            className="text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 font-medium cursor-pointer"
+          >
+            Deseleziona
+          </button>
+        </div>
+      </div>
+
+      {/* Lista degli ingredienti */}
+      <div className="p-5 sm:p-6 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2">
           {filteredItems.length > 0 ? (
             filteredItems.map((item) => {
               const isChecked = selectedIds.has(item.id);
@@ -365,52 +372,51 @@ export const WeeklyShoppingReviewModal: React.FC<WeeklyShoppingReviewModalProps>
         </div>
 
         {/* Footer con azione di invio */}
-        <div className="p-4 px-6 border-t border-border bg-card flex items-center justify-between gap-3">
-          <div className="text-xs text-muted-foreground hidden sm:block">
-            {successCount !== null ? (
-              <span className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                <CheckCircle2 className="w-4 h-4" /> Aggiunti {successCount} prodotti alla spesa!
-              </span>
+      <div className="shrink-0 p-4 px-5 sm:px-6 border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-between gap-3">
+        <div className="text-xs text-zinc-500 dark:text-zinc-400 hidden sm:block">
+          {successCount !== null ? (
+            <span className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
+              <CheckCircle2 className="w-4 h-4" /> Aggiunti {successCount} prodotti alla spesa!
+            </span>
+          ) : (
+            <span>I prodotti selezionati verranno salvati nella lista della spesa.</span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+          >
+            Annulla
+          </button>
+
+          <button
+            type="button"
+            disabled={isSubmitting || selectedIds.size === 0 || !pantryId}
+            onClick={handleAddToShoppingList}
+            className="flex-2 sm:flex-none px-5 py-2.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold disabled:opacity-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Invio in corso...
+              </>
+            ) : successCount !== null ? (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                Aggiunti alla Spesa!
+              </>
             ) : (
-              <span>I prodotti selezionati verranno salvati nella lista della spesa.</span>
+              <>
+                <Plus className="w-4 h-4" />
+                Aggiungi alla Spesa ({selectedIds.size})
+              </>
             )}
-          </div>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl border border-input text-xs font-semibold text-foreground hover:bg-muted transition-colors"
-            >
-              Annulla
-            </button>
-
-            <button
-              type="button"
-              disabled={isSubmitting || selectedIds.size === 0 || !pantryId}
-              onClick={handleAddToShoppingList}
-              className="flex-2 sm:flex-none px-5 py-2.5 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity flex items-center justify-center gap-2"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Invio in corso...
-                </>
-              ) : successCount !== null ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4" />
-                  Aggiunti alla Spesa!
-                </>
-              ) : (
-                <>
-                  <Plus className="w-4 h-4" />
-                  Aggiungi alla Spesa ({selectedIds.size})
-                </>
-              )}
-            </button>
-          </div>
+          </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 };

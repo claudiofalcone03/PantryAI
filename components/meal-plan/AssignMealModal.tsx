@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useId } from "react";
 import {
   X,
   BookOpen,
@@ -17,6 +17,7 @@ import type { MealSlotItem, MealSlotType } from "@/types/firestore/mealPlanType"
 import type { Recipe } from "@/types/firestore/recipeType";
 import { getUserRecipes, getPantrySharedRecipes } from "@/lib/firestore/recipes";
 import { generateSingleMealSuggestion } from "@/lib/genkit/genkit";
+import { ModalDialog } from "@/components/ui/ModalDialog";
 
 interface AssignMealModalProps {
   isOpen: boolean;
@@ -45,6 +46,7 @@ export const AssignMealModal: React.FC<AssignMealModalProps> = ({
   expiringProducts = [],
   availableProducts = [],
 }) => {
+  const titleId = useId();
   const [activeTab, setActiveTab] = useState<"recipes" | "custom" | "ai">("recipes");
 
   // Stato per Tab Ricettario
@@ -239,79 +241,84 @@ export const AssignMealModal: React.FC<AssignMealModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div
-        className="w-full max-w-lg bg-card rounded-3xl shadow-2xl border border-border flex flex-col max-h-[90vh] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header modale */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-          <div>
-            <h3 className="text-lg font-bold text-foreground capitalize">
-              Pianifica {slotType}
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              {dayName} • {dateStr}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy={titleId}
+      maxWidthClass="sm:max-w-lg"
+    >
+      {/* Header modale */}
+      <div className="shrink-0 flex items-center justify-between px-5 sm:px-6 py-4 border-b border-zinc-200/80 dark:border-zinc-800">
+        <div>
+          <h1
+            id={titleId}
+            className="text-lg font-bold text-zinc-900 dark:text-zinc-100 capitalize"
           >
-            <X className="w-5 h-5" />
-          </button>
+            Pianifica {slotType}
+          </h1>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            {dayName} • {dateStr}
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Chiudi pianificazione pasto"
+          className="p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
 
-        {/* Tab switcher */}
-        <div className="flex p-2 bg-muted/40 border-b border-border gap-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab("recipes")}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
-              activeTab === "recipes"
-                ? "bg-card text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5 text-primary" />
-            <span>Dal Ricettario</span>
-          </button>
+      {/* Tab switcher */}
+      <div className="shrink-0 flex p-2 bg-zinc-100/70 dark:bg-zinc-800/50 border-b border-zinc-200/80 dark:border-zinc-800 gap-1">
+        <button
+          type="button"
+          onClick={() => setActiveTab("recipes")}
+          className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            activeTab === "recipes"
+              ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm"
+              : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+          <span>Dal Ricettario</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab("custom")}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
-              activeTab === "custom"
-                ? "bg-card text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <PenTool className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Piatto Libero</span>
-          </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("custom")}
+          className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            activeTab === "custom"
+              ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm"
+              : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+          }`}
+        >
+          <PenTool className="w-3.5 h-3.5 text-emerald-500" />
+          <span>Piatto Libero</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab("ai");
-              if (!aiSuggestion && !isAiLoading) {
-                handleGenerateAi();
-              }
-            }}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
-              activeTab === "ai"
-                ? "bg-card text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            <span>Chef AI</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("ai");
+            if (!aiSuggestion && !isAiLoading) {
+              handleGenerateAi();
+            }
+          }}
+          className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            activeTab === "ai"
+              ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm"
+              : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+          <span>Chef AI</span>
+        </button>
+      </div>
 
-        {/* Body contenuto tab */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-4">
+      {/* Body contenuto tab */}
+      <div className="p-5 sm:p-6 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4">
           {/* TAB 1: DAL RICETTARIO */}
           {activeTab === "recipes" && (
             <div className="space-y-4">
@@ -332,7 +339,7 @@ export const AssignMealModal: React.FC<AssignMealModalProps> = ({
                   <span className="text-xs">Caricamento ricettario...</span>
                 </div>
               ) : filteredRecipes.length > 0 ? (
-                <div className="grid gap-2 max-h-[350px] overflow-y-auto pr-1">
+                <div className="grid gap-2 max-h-[350px] overflow-y-auto overscroll-contain pr-1">
                   {filteredRecipes.map((recipe) => (
                     <div
                       key={recipe.recipeId}
@@ -597,8 +604,7 @@ export const AssignMealModal: React.FC<AssignMealModalProps> = ({
               )}
             </div>
           )}
-        </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 };

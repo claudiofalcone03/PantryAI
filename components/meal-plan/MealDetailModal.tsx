@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useId } from "react";
 import {
   X,
   Coffee,
@@ -27,6 +27,7 @@ import { addRawItemToShoppingList } from "@/lib/firestore/shoppingList";
 import { generateMealInstructions } from "@/lib/genkit/genkit";
 import { saveRecipe } from "@/lib/firestore/recipes";
 import { TraceabilityBadge } from "@/components/memory/TraceabilityBadge";
+import { ModalDialog } from "@/components/ui/ModalDialog";
 
 interface MealDetailModalProps {
   isOpen: boolean;
@@ -86,6 +87,7 @@ export const MealDetailModal: React.FC<MealDetailModalProps> = ({
   onClear,
 }) => {
   const config = SLOT_CONFIG[slotType];
+  const titleId = useId();
 
   // Stato per la checklist degli ingredienti selezionati per la spesa
   const [selectedForCart, setSelectedForCart] = useState<Record<number, boolean>>({});
@@ -106,16 +108,6 @@ export const MealDetailModal: React.FC<MealDetailModalProps> = ({
   useEffect(() => {
     setLocalInstructions(slotItem.instructions || []);
   }, [slotItem.instructions]);
-
-  // Gestione tasto Escape per chiudere la modale
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
 
   // Match ingredienti con la dispensa
   const ingredientMatches = useMemo(() => {
@@ -251,319 +243,319 @@ export const MealDetailModal: React.FC<MealDetailModalProps> = ({
   const selectedCount = Object.values(selectedForCart).filter(Boolean).length;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={onClose}
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy={titleId}
+      maxWidthClass="sm:max-w-2xl"
     >
-      <div
-        className="w-full max-w-2xl bg-card rounded-3xl shadow-2xl border border-border flex flex-col max-h-[92vh] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header Modale */}
-        <div className="flex items-start justify-between px-5 sm:px-6 py-4 sm:py-5 border-b border-border/70 bg-muted/20">
-          <div className="space-y-1.5 pr-3">
-            <div className="flex items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${config.badgeClass}`}
-              >
-                {config.icon}
-                {config.label}
-              </span>
-              <span className="text-xs text-muted-foreground font-medium">
-                {dayName} • {dateStr}
-              </span>
+      {/* Header Modale */}
+      <div className="shrink-0 flex items-start justify-between px-5 sm:px-6 py-4 sm:py-5 border-b border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/60">
+        <div className="space-y-1.5 pr-3">
+          <div className="flex items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${config.badgeClass}`}
+            >
+              {config.icon}
+              {config.label}
+            </span>
+            <span className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">
+              {dayName} • {dateStr}
+            </span>
+          </div>
+          <h1
+            id={titleId}
+            className="text-lg sm:text-xl font-bold text-zinc-900 dark:text-zinc-100 leading-snug"
+          >
+            {slotItem.recipeTitle}
+          </h1>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Chiudi dettagli ricetta"
+          className="p-2 rounded-full text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors shrink-0 cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Badge & Quick Stats */}
+      <div className="shrink-0 px-5 sm:px-6 py-3 border-b border-zinc-200/70 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex flex-wrap items-center gap-2 text-xs">
+        {/* Toggle Cucinato */}
+        <button
+          type="button"
+          onClick={onToggleCooked}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold transition-all border cursor-pointer ${
+            slotItem.isCooked
+              ? "bg-emerald-500 text-white border-emerald-600 shadow-xs hover:bg-emerald-600"
+              : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200/70 dark:hover:bg-zinc-700"
+          }`}
+        >
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          {slotItem.isCooked ? "Cucinato ✓" : "Segna come Cucinato"}
+        </button>
+
+        {slotItem.recipeIsAntiWaste && (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-500/20">
+            <span>♻️</span> Salva-Spreco
+          </span>
+        )}
+
+        {slotItem.recipePrepTimeMinutes ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
+            <Clock className="w-3.5 h-3.5" />
+            {slotItem.recipePrepTimeMinutes} min
+          </span>
+        ) : null}
+
+        {slotItem.servings ? (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
+            <Users className="w-3.5 h-3.5" />
+            {slotItem.servings} porzioni
+          </span>
+        ) : null}
+
+        {/* Traceability Badge per pasto generato con AI */}
+        <TraceabilityBadge
+          regime={slotItem.recipeIsAntiWaste ? "Anti-Spreco & Dispensa" : null}
+          principles={slotItem.notes ? [slotItem.notes] : null}
+        />
+      </div>
+
+      {/* Corpo Modale Scorrevole */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-6">
+        {/* 1. Note dello Chef (Integrali, senza alcun troncamento) */}
+        {slotItem.notes && (
+          <div className="p-4 rounded-2xl bg-amber-500/10 dark:bg-amber-950/25 border border-amber-500/25 space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-400 uppercase tracking-wider">
+              <ChefHat className="w-4 h-4" />
+              <span>Consiglio dello Chef</span>
             </div>
-            <h2 className="text-lg sm:text-xl font-bold text-foreground leading-snug">
-              {slotItem.recipeTitle}
+            <p className="text-sm text-zinc-800 dark:text-zinc-200 leading-relaxed italic">
+              {slotItem.notes}
+            </p>
+          </div>
+        )}
+
+        {/* 2. Ingredienti & Dispensa */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-2">
+              <span>Ingredienti ({ingredientMatches.length})</span>
+              {missingCount > 0 ? (
+                <span className="text-[11px] font-normal normal-case text-amber-600 dark:text-amber-400 bg-amber-100/70 dark:bg-amber-900/30 px-2 py-0.5 rounded-full">
+                  {missingCount} da acquistare
+                </span>
+              ) : (
+                <span className="text-[11px] font-normal normal-case text-emerald-600 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-900/30 px-2 py-0.5 rounded-full">
+                  Tutti in dispensa ✓
+                </span>
+              )}
             </h2>
+
+            {ingredientMatches.length > 0 && (
+              <button
+                type="button"
+                onClick={handleAddSelectedToCart}
+                disabled={isAddingToCart || selectedCount === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {isAddingToCart ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : cartSuccess ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <ShoppingCart className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {cartSuccess
+                    ? "Aggiunti!"
+                    : `Aggiungi alla Spesa (${selectedCount})`}
+                </span>
+              </button>
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Chiudi dettagli ricetta"
-            className="p-1.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Badge & Quick Stats */}
-        <div className="px-5 sm:px-6 py-3 border-b border-border/40 bg-card flex flex-wrap items-center gap-2 text-xs">
-          {/* Toggle Cucinato */}
-          <button
-            type="button"
-            onClick={onToggleCooked}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold transition-all border ${
-              slotItem.isCooked
-                ? "bg-emerald-500 text-white border-emerald-600 shadow-xs hover:bg-emerald-600"
-                : "bg-muted text-muted-foreground border-border hover:bg-muted/80 hover:text-foreground"
-            }`}
-          >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            {slotItem.isCooked ? "Cucinato ✓" : "Segna come Cucinato"}
-          </button>
-
-          {slotItem.recipeIsAntiWaste && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-500/20">
-              <span>♻️</span> Salva-Spreco
-            </span>
-          )}
-
-          {slotItem.recipePrepTimeMinutes ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium bg-muted text-muted-foreground">
-              <Clock className="w-3.5 h-3.5" />
-              {slotItem.recipePrepTimeMinutes} min
-            </span>
-          ) : null}
-
-          {slotItem.servings ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-medium bg-muted text-muted-foreground">
-              <Users className="w-3.5 h-3.5" />
-              {slotItem.servings} porzioni
-            </span>
-          ) : null}
-
-          {/* Traceability Badge per pasto generato con AI */}
-          <TraceabilityBadge
-            regime={slotItem.recipeIsAntiWaste ? "Anti-Spreco & Dispensa" : null}
-            principles={slotItem.notes ? [slotItem.notes] : null}
-          />
-        </div>
-
-        {/* Corpo Modale Scorrevole */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 space-y-6">
-          {/* 1. Note dello Chef (Integrali, senza alcun troncamento) */}
-          {slotItem.notes && (
-            <div className="p-4 rounded-2xl bg-amber-500/10 dark:bg-amber-950/20 border border-amber-500/20 space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-400 uppercase tracking-wider">
-                <ChefHat className="w-4 h-4" />
-                <span>Consiglio dello Chef</span>
-              </div>
-              <p className="text-sm text-foreground/90 leading-relaxed italic">
-                {slotItem.notes}
-              </p>
-            </div>
-          )}
-
-          {/* 2. Ingredienti & Dispensa */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                <span>Ingredienti ({ingredientMatches.length})</span>
-                {missingCount > 0 ? (
-                  <span className="text-[11px] font-normal normal-case text-amber-600 dark:text-amber-400 bg-amber-100/70 dark:bg-amber-900/30 px-2 py-0.5 rounded-full">
-                    {missingCount} da acquistare
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-normal normal-case text-emerald-600 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-900/30 px-2 py-0.5 rounded-full">
-                    Tutti in dispensa ✓
-                  </span>
-                )}
-              </h3>
-
-              {ingredientMatches.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleAddSelectedToCart}
-                  disabled={isAddingToCart || selectedCount === 0}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-medium shadow-xs transition-colors disabled:opacity-50"
+          {ingredientMatches.length === 0 ? (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 italic">
+              Nessun ingrediente specificato per questo piatto.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {ingredientMatches.map((ing, idx) => (
+                <label
+                  key={idx}
+                  className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                    selectedForCart[idx]
+                      ? "bg-emerald-500/10 border-emerald-500/40"
+                      : "bg-zinc-50/70 dark:bg-zinc-800/40 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100/80 dark:hover:bg-zinc-800/70"
+                  }`}
                 >
-                  {isAddingToCart ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : cartSuccess ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <ShoppingCart className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {cartSuccess
-                      ? "Aggiunti!"
-                      : `Aggiungi alla Spesa (${selectedCount})`}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {ingredientMatches.length === 0 ? (
-              <p className="text-xs text-muted-foreground italic">
-                Nessun ingrediente specificato per questo piatto.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {ingredientMatches.map((ing, idx) => (
-                  <label
-                    key={idx}
-                    className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
-                      selectedForCart[idx]
-                        ? "bg-primary/5 border-primary/30"
-                        : "bg-card border-border hover:bg-muted/40"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(selectedForCart[idx])}
-                        onChange={() => toggleSelectIngredient(idx)}
-                        className="rounded border-border text-primary focus:ring-primary/20 w-4 h-4"
-                      />
-                      <div className="min-w-0">
-                        <span className="font-semibold text-foreground truncate block">
-                          {ing.name}
-                        </span>
-                        {ing.quantity && (
-                          <span className="text-muted-foreground text-[11px] block">
-                            Dose: {ing.quantity}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="shrink-0">
-                      {ing.inPantry ? (
-                        <span
-                          title={`Disponibile: ${ing.matchedProduct?.productName || ing.name}`}
-                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-100/80 dark:bg-emerald-950/50 px-2 py-0.5 rounded-md"
-                        >
-                          <CheckCircle2 className="w-3 h-3" /> In Dispensa
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400 bg-amber-100/80 dark:bg-amber-950/50 px-2 py-0.5 rounded-md">
-                          <AlertCircle className="w-3 h-3" /> Mancante
+                  <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedForCart[idx])}
+                      onChange={() => toggleSelectIngredient(idx)}
+                      className="rounded border-zinc-300 dark:border-zinc-700 accent-emerald-600 w-4 h-4 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate block">
+                        {ing.name}
+                      </span>
+                      {ing.quantity && (
+                        <span className="text-zinc-500 dark:text-zinc-400 text-[11px] block">
+                          Dose: {ing.quantity}
                         </span>
                       )}
                     </div>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* 3. Procedimento / Istruzioni di Preparazione */}
-          <div className="space-y-3 pt-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                <span>Procedimento di Preparazione</span>
-              </h3>
-
-              {localInstructions.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleGenerateInstructions}
-                  disabled={isGeneratingSteps}
-                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline font-medium disabled:opacity-50"
-                  title="Rigenera o migliora i passaggi con l'IA"
-                >
-                  <Sparkles className={`w-3 h-3 ${isGeneratingSteps ? "animate-spin" : ""}`} />
-                  <span>Rigenera passaggi</span>
-                </button>
-              )}
-            </div>
-
-            {localInstructions.length > 0 ? (
-              <div className="space-y-2">
-                {localInstructions.map((step, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3.5 rounded-2xl bg-muted/30 border border-border/60 flex items-start gap-3 text-sm leading-relaxed"
-                  >
-                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary font-bold text-xs shrink-0 mt-0.5">
-                      {idx + 1}
-                    </span>
-                    <p className="text-foreground flex-1">{step}</p>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="p-5 rounded-2xl border border-dashed border-border bg-muted/10 text-center space-y-3">
-                <div className="mx-auto w-10 h-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
-                  <ChefHat className="w-5 h-5" />
-                </div>
-                <div className="space-y-1">
-                  <h4 className="text-sm font-bold text-foreground">
-                    Istruzioni passo-passo non presenti
-                  </h4>
-                  <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                    Puoi chiedere a Chef AI di formulare il procedimento cronologico
-                    ottimale per questo piatto e memorizzarlo direttamente nello slot.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleGenerateInstructions}
-                  disabled={isGeneratingSteps}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  {isGeneratingSteps ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-4 h-4" />
-                  )}
-                  <span>
-                    {isGeneratingSteps
-                      ? "Generazione procedimento in corso..."
-                      : "✨ Genera procedimento con Chef AI"}
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
+
+                  <div className="shrink-0">
+                    {ing.inPantry ? (
+                      <span
+                        title={`Disponibile: ${ing.matchedProduct?.productName || ing.name}`}
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-100/80 dark:bg-emerald-950/50 px-2 py-0.5 rounded-md"
+                      >
+                        <CheckCircle2 className="w-3 h-3" /> In Dispensa
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400 bg-amber-100/80 dark:bg-amber-950/50 px-2 py-0.5 rounded-md">
+                        <AlertCircle className="w-3 h-3" /> Mancante
+                      </span>
+                    )}
+                  </div>
+                </label>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Footer Azioni */}
-        <div className="px-5 sm:px-6 py-4 border-t border-border bg-muted/20 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSaveToCookbook}
-              disabled={isSavingCookbook}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
-                cookbookSaved
-                  ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
-                  : "bg-card border-border hover:bg-muted text-foreground"
-              }`}
-            >
-              {isSavingCookbook ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : cookbookSaved ? (
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
-              ) : (
-                <BookOpen className="w-3.5 h-3.5 text-muted-foreground" />
-              )}
-              <span>{cookbookSaved ? "Salvata nel Ricettario ✓" : "Salva nel Ricettario"}</span>
-            </button>
+        {/* 3. Procedimento / Istruzioni di Preparazione */}
+        <div className="space-y-3 pt-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-2">
+              <span>Procedimento di Preparazione</span>
+            </h2>
+
+            {localInstructions.length > 0 && (
+              <button
+                type="button"
+                onClick={handleGenerateInstructions}
+                disabled={isGeneratingSteps}
+                className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400 hover:underline font-medium disabled:opacity-50 cursor-pointer"
+                title="Rigenera o migliora i passaggi con l'IA"
+              >
+                <Sparkles className={`w-3 h-3 ${isGeneratingSteps ? "animate-spin" : ""}`} />
+                <span>Rigenera passaggi</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onEdit();
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-card hover:bg-muted border border-border text-xs font-medium text-foreground transition-colors"
-            >
-              <Edit2 className="w-3.5 h-3.5 text-muted-foreground" />
-              <span>Modifica</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const ok = window.confirm(`Vuoi rimuovere "${slotItem.recipeTitle}" da questo slot?`);
-                if (ok) {
-                  onClose();
-                  onClear();
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 dark:hover:bg-rose-950/50 border border-rose-200/60 dark:border-rose-900/40 text-xs font-medium text-rose-600 dark:text-rose-400 transition-colors"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Rimuovi</span>
-            </button>
-          </div>
+          {localInstructions.length > 0 ? (
+            <div className="space-y-2">
+              {localInstructions.map((step, idx) => (
+                <div
+                  key={idx}
+                  className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/80 dark:border-zinc-800 flex items-start gap-3 text-sm leading-relaxed"
+                >
+                  <span className="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-bold text-xs shrink-0 mt-0.5">
+                    {idx + 1}
+                  </span>
+                  <p className="text-zinc-800 dark:text-zinc-200 flex-1">{step}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="p-5 rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-800/30 text-center space-y-3">
+              <div className="mx-auto w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                <ChefHat className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                  Istruzioni passo-passo non presenti
+                </h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
+                  Puoi chiedere a Chef AI di formulare il procedimento cronologico
+                  ottimale per questo piatto e memorizzarlo direttamente nello slot.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleGenerateInstructions}
+                disabled={isGeneratingSteps}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {isGeneratingSteps ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                <span>
+                  {isGeneratingSteps
+                    ? "Generazione procedimento in corso..."
+                    : "✨ Genera procedimento con Chef AI"}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
-    </div>
+
+      {/* Footer Azioni */}
+      <div className="shrink-0 px-5 sm:px-6 py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSaveToCookbook}
+            disabled={isSavingCookbook}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+              cookbookSaved
+                ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
+                : "bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200"
+            }`}
+          >
+            {isSavingCookbook ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : cookbookSaved ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <BookOpen className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
+            )}
+            <span>{cookbookSaved ? "Salvata nel Ricettario ✓" : "Salva nel Ricettario"}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onEdit();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-200 dark:border-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-200 transition-colors cursor-pointer"
+          >
+            <Edit2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
+            <span>Modifica</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const ok = window.confirm(`Vuoi rimuovere "${slotItem.recipeTitle}" da questo slot?`);
+              if (ok) {
+                onClose();
+                onClear();
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 dark:hover:bg-rose-950/50 border border-rose-200/60 dark:border-rose-900/40 text-xs font-medium text-rose-600 dark:text-rose-400 transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Rimuovi</span>
+          </button>
+        </div>
+      </div>
+    </ModalDialog>
   );
 };

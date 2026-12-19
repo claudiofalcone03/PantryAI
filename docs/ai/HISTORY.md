@@ -42,6 +42,22 @@ This document serves as the persistent, chronological memory log for AI agents c
 
 ## 🪵 Modification Log
 
+### [2026-12-19 22:36 UTC] — Fix Meal Plan Modal Scroll Bleed & Top-Layer Stacking on Mobile/iOS
+- **Session / Task**: Fix background page scrolling when opening meal-plan modals (specifically `MealDetailModal` on `/piano-settimanale` on iPhone/PWA), then commit, push to `v1`, and deploy to production.
+- **Agent / Author**: Antigravity
+- **Files Modified / Created**:
+  - `components/meal-plan/MealDetailModal.tsx`: Migrated from legacy `fixed inset-0 z-50` overlay to native top-layer `<dialog>` (`ModalDialog`), removed redundant manual `Escape` listener, added `useId()` + `<h1 id={titleId}>` `aria-labelledby`, added `shrink-0` on header/badge bar/footer and `flex-1 min-h-0 overflow-y-auto overscroll-contain` on the scrollable body, and replaced undefined shadcn surface/border/primary classes with consistent Tailwind `zinc`/`emerald` tokens.
+  - `components/meal-plan/AssignMealModal.tsx`: Migrated from legacy `fixed inset-0 z-50` overlay to `ModalDialog` with `useId()` `labelledBy`, `shrink-0` header/tabs, and `flex-1 min-h-0 overflow-y-auto overscroll-contain` on the scrollable body (plus `overscroll-contain` on the inner recipes list).
+  - `components/meal-plan/WeeklyShoppingReviewModal.tsx`: Migrated from legacy `fixed inset-0 z-50` overlay to `ModalDialog` with `useId()` `labelledBy`, `shrink-0` header/stats/toolbar/footer, and `flex-1 min-h-0 overflow-y-auto overscroll-contain` on the scrollable ingredients list.
+- **Architectural & Design Decisions**:
+  - Migrating all three meal-plan modals to `ModalDialog` promotes them to the browser top layer (above `DownNavbar` and `GlobalVoiceFab`), activates native `<dialog>` `inert` + `overscroll-behavior: contain` (per Modern Web Guidance `dialog` & `prevent-page-scroll-under-modal-dialog`), and engages the iOS Safari touch/wheel boundary containment guard without touching `html`/`body` overflow.
+- **Verification Performed**:
+  - `npm run typecheck`: Passed (0 errors)
+  - `npm run lint`: Passed (0 errors, 35 pre-existing warnings)
+  - `npm run build`: Passed (25/25 routes + Serwist `/sw.js`)
+- **Outstanding Notes & Next Steps**:
+  - Commit and push on branch `v1`, then deploy to Vercel production (`https://pantry-ai-pink.vercel.app`).
+
 ### [2026-12-19 14:59 UTC] — Fix Modal Background Scroll Bleed on iOS Safari & Deploy SVG Icon System
 - **Session / Task**: Prevent background page scrolling while `ModalDialog` bottom-sheets are open on iPhone/Safari (reported on `Modifica Prodotto`), fix iOS `type="date"` grid overflow next to `CO₂`, and commit/push/deploy both this fix and the offline SVG food/home icon system.
 - **Agent / Author**: Antigravity
