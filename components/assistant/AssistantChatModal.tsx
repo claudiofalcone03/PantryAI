@@ -622,12 +622,21 @@ export function AssistantChatModal({
 
     try {
       const { type, payload } = action;
+      let didApply = false;
+      const parseExpiryDateLocal = (raw?: string): Date | null => {
+        if (!raw) return null;
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+        if (m) {
+          return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
+        }
+        const d = new Date(raw);
+        return isNaN(d.getTime()) ? null : d;
+      };
 
       if (type === "add_product") {
         const prodsToUse = effectiveProducts.length > 0 ? effectiveProducts : (products || []);
         const match = findPantryMatch(payload.productName || "", prodsToUse);
 
-        // Se l'alimento è già presente in dispensa, aggiorna la quantità del prodotto esistente invece di duplicarlo
         if (match.matched && match.matchedProduct && match.matchedProduct.productId) {
           const existing = match.matchedProduct;
           const existingId = match.matchedProduct.productId;
@@ -638,10 +647,9 @@ export function AssistantChatModal({
             productQuantity: newTotalQty,
           };
 
-          // Gestione scadenza: se il nuovo acquisto ha una scadenza più ravvicinata, aggiornala per evitare sprechi
           if (payload.productExpiryDate) {
-            const newExpDate = new Date(payload.productExpiryDate);
-            if (!isNaN(newExpDate.getTime())) {
+            const newExpDate = parseExpiryDateLocal(payload.productExpiryDate);
+            if (newExpDate) {
               const existingExpDate = existing.expiryDateProduct?.toDate?.();
               if (!existingExpDate || newExpDate < existingExpDate) {
                 updateData.expiryDateProduct = Timestamp.fromDate(newExpDate);
@@ -650,13 +658,11 @@ export function AssistantChatModal({
           }
 
           await updateProduct(existingId, updateData);
+          didApply = true;
           window.dispatchEvent(new Event("inventory-updated"));
         } else {
-          let expTimestamp: Timestamp | null = null;
-          if (payload.productExpiryDate) {
-            const d = new Date(payload.productExpiryDate);
-            if (!isNaN(d.getTime())) expTimestamp = Timestamp.fromDate(d);
-          }
+          const parsedExp = parseExpiryDateLocal(payload.productExpiryDate);
+          const expTimestamp: Timestamp | null = parsedExp ? Timestamp.fromDate(parsedExp) : null;
 
           await addProduct({
             productPantryId: targetPantryId,
@@ -667,6 +673,7 @@ export function AssistantChatModal({
             expiryDateProduct: expTimestamp,
             addToShoppingList: false,
           });
+          didApply = true;
           window.dispatchEvent(new Event("inventory-updated"));
         }
       } else if (type === "update_quantity" && payload.productId) {
@@ -674,10 +681,9 @@ export function AssistantChatModal({
           productQuantity: payload.productQuantity ?? 1,
         };
 
-        // Gestione scadenza: se è specificata una nuova data (es. nuovo lotto acquistato)
         if (payload.productExpiryDate) {
-          const newExpDate = new Date(payload.productExpiryDate);
-          if (!isNaN(newExpDate.getTime())) {
+          const newExpDate = parseExpiryDateLocal(payload.productExpiryDate);
+          if (newExpDate) {
             const prodsToUse = effectiveProducts.length > 0 ? effectiveProducts : (products || []);
             const existingProduct = prodsToUse.find((p) => p.productId === payload.productId);
             const existingExpDate = existingProduct?.expiryDateProduct?.toDate?.();
@@ -688,15 +694,19 @@ export function AssistantChatModal({
         }
 
         await updateProduct(payload.productId, updateData);
+        didApply = true;
         window.dispatchEvent(new Event("inventory-updated"));
       } else if (type === "open_product" && payload.productId) {
         await openProduct(payload.productId, payload.shelfLifeDays || 3);
+        didApply = true;
         window.dispatchEvent(new Event("inventory-updated"));
       } else if (type === "freeze_product" && payload.productId) {
         await freezeProduct(payload.productId, 3);
+        didApply = true;
         window.dispatchEvent(new Event("inventory-updated"));
       } else if (type === "unfreeze_product" && payload.productId) {
         await unfreezeProduct(payload.productId);
+        didApply = true;
         window.dispatchEvent(new Event("inventory-updated"));
       } else if (type === "consume_product" && payload.productId) {
         await consumeProduct(
@@ -704,6 +714,7 @@ export function AssistantChatModal({
           payload.productQuantity || 1,
           "consumed"
         );
+        didApply = true;
         window.dispatchEvent(new Event("inventory-updated"));
       } else if (type === "add_to_shopping_list") {
         const itemName = payload.shoppingItemName || payload.productName || "Nuovo alimento";
@@ -711,6 +722,7 @@ export function AssistantChatModal({
           category: payload.productCategory,
           unit: payload.productUnit,
         });
+        didApply = true;
         window.dispatchEvent(new Event("shopping-list-updated"));
         window.dispatchEvent(new Event("inventory-updated"));
       } else if (type === "add_memory_fact") {
@@ -722,10 +734,15 @@ export function AssistantChatModal({
           source: "user",
           isActive: true,
         });
+        didApply = true;
         window.dispatchEvent(new Event("memory-facts-updated"));
       }
 
-      // Segna l'azione come applicata nel documento Firestore del messaggio
+      if (!didApply) {
+        throw new Error("Nessuna modifica applicabile per questa azione (prodotto non identificato).");
+      }
+
+      // Segna l'azione come applicata solo dopo una scrittura reale andata a buon fine
       await updateProposedActionStatus(currentUid, targetPantryId, msgId, action.id, "applied");
     } catch (err) {
       console.error("[AssistantChat] Errore applicazione azione:", err);

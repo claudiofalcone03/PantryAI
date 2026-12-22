@@ -28,7 +28,9 @@ export interface UserProfile {
   userProfileCreatedAt?: Timestamp;
   userProfilePantryIds?: string[] | null; // Array di ID delle dispense a cui l'utente appartiene, se è vuoto vuol dire che devo ancora accedere ancora ad almeno una dispensa
   userProfileCurrentPantryId?: string | null;
-  mcpToken?: string | null; // Token di autenticazione personale per il server MCP Antigravity
+  /** @deprecated Usare la collection privata server-side `mcpTokens/{tokenHash}` */
+  mcpToken?: string | null; // Legacy pre-migrazione v2
+  mcpTokenPrefix?: string | null; // Prefisso non sensibile del token MCP attivo (es. "pantry_mcp_a1b2c3...")
   mcpTokenCreatedAt?: Timestamp | null;
   fcmTokens?: string[] | null; // Token FCM registrati dai dispositivi dell'utente
   notificationPreferences?: UserNotificationPreferences | null;

@@ -1,114 +1,156 @@
-import { db } from "../firebase";
-import { collection, doc, setDoc, query, where, getDocs, arrayUnion, serverTimestamp, Timestamp, getDoc, arrayRemove, writeBatch } from "firebase/firestore";
+import { auth, db } from "../firebase";
+import {
+  collection,
+  doc,
+  setDoc,
+  arrayUnion,
+  serverTimestamp,
+  Timestamp,
+  getDoc,
+  arrayRemove,
+  writeBatch,
+} from "firebase/firestore";
 import { type Pantry, DEFAULT_PANTRY_CATEGORIES } from "../../types/firestore/pantryType";
-import type { PantryMember } from "../../types/firestore/pantryMemberType";
+import { getEffectiveExpiryDate } from "@/lib/domain/expiry";
 
-//Funzione genera codice invito, un codice alfanumerico di 6 caratteri in maiuscolo
-function generateInviteCode() {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+export { getEffectiveExpiryDate };
+
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateSecureInviteCodeClient(length = 6): string {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(length);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => INVITE_ALPHABET[b & 31]!).join("");
+  }
+  throw new Error("CSPRNG non disponibile per la generazione del codice invito.");
 }
 
-//Creazione nuova dispensa
+async function callPantryApi<T>(
+  path: string,
+  init: { method: "POST" | "PATCH" | "DELETE"; body?: Record<string, unknown> }
+): Promise<T> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("Devi effettuare l'accesso per completare questa operazione.");
+  }
+
+  const idToken = await user.getIdToken();
+  const res = await fetch(path, {
+    method: init.method,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    ...(init.body ? { body: JSON.stringify(init.body) } : {}),
+  });
+
+  const payload = (await res.json().catch(() => null)) as
+    | { ok: true; data: T }
+    | { ok: false; error?: { message?: string } }
+    | null;
+
+  if (!res.ok || !payload || !payload.ok) {
+    const message =
+      payload && "error" in payload && payload.error?.message
+        ? payload.error.message
+        : `Errore richiesta server (${res.status}).`;
+    throw new Error(message);
+  }
+
+  return payload.data;
+}
+
+/**
+ * Creazione nuova dispensa atomica via writeBatch con pantryMemberIds: [userId].
+ */
 export async function createPantry(userId: string, pantryName: string, userProfileName?: string) {
   const pantryRef = doc(collection(db, "pantries"));
-  const inviteCode = generateInviteCode();
+  const userRef = doc(db, "users", userId);
+  const inviteCode = generateSecureInviteCodeClient(6);
 
   const newPantry = {
     pantryId: pantryRef.id,
     pantryName,
     pantryOwnerId: userId,
     pantryCreatedAt: serverTimestamp(),
+    pantryUpdatedAt: serverTimestamp(),
     pantryInviteCode: inviteCode,
     pantryCategories: DEFAULT_PANTRY_CATEGORIES,
-    pantryMembers: [{
-      memberId: userId,
-      memberRole: "owner",
-      memberJoinedAtPantry: Timestamp.now(),
-      memberName: userProfileName || null
-    }]
+    pantryMemberIds: [userId],
+    pantryMembers: [
+      {
+        memberId: userId,
+        memberRole: "owner",
+        memberJoinedAtPantry: Timestamp.now(),
+        memberName: userProfileName || null,
+      },
+    ],
   };
 
-  await setDoc(pantryRef, newPantry); //Salvataggio documento nel firestore
+  const batch = writeBatch(db);
+  batch.set(pantryRef, newPantry);
+  batch.set(
+    userRef,
+    {
+      userProfilePantryIds: arrayUnion(pantryRef.id),
+      userProfileCurrentPantryId: pantryRef.id,
+    },
+    { merge: true }
+  );
 
-  const userRef = doc(db, "users", userId);
-  //Aggiunta dispensa all'utente
-  await setDoc(userRef, {
-    userProfilePantryIds: arrayUnion(pantryRef.id),
-    userProfileCurrentPantryId: pantryRef.id //Dispensa corrente
-  }, { merge: true });
-
+  await batch.commit();
   return pantryRef.id;
 }
 
-//Accesso a una dispensa tramite codice 
-export async function joinPantryWithCode(userId: string, inviteCode: string, userProfileName?: string) {
-  const pantriesRef = collection(db, "pantries");
-  const q = query(pantriesRef, where("pantryInviteCode", "==", inviteCode));
-  const querySnapshot = await getDocs(q); //Quanti documenti corrispondono al codice
-
-  if (querySnapshot.empty) {
-    throw new Error("Codice dispensa non valido o inesistente.");
-  }
-
-  const pantryDoc = querySnapshot.docs[0]; //Prendo il primo documento trovato, in teoria dovrebbe essere unico
-
-  const pantryData = pantryDoc.data() as { pantryMembers?: PantryMember[] };
-
-  //Blocco limite 10 utenti per dispensa
-  if (pantryData.pantryMembers && pantryData.pantryMembers.length >= 10) {
-    throw new Error("La dispensa ha già raggiunto il limite massimo di 10 membri.");
-  }
-
-  //Controllo se l'utente è già membro della dispensa
-  const isAlreadyMember = pantryData.pantryMembers?.some((m: PantryMember) => m.memberId === userId);
-  if (isAlreadyMember) {
-    throw new Error("Sei già membro di questa dispensa.");
-  }
-
-  const newMember = {
-    memberId: userId,
-    memberRole: "editor",
-    memberJoinedAtPantry: Timestamp.now(),
-    memberName: userProfileName || null
-  };
-
-  await setDoc(pantryDoc.ref, {
-    pantryMembers: arrayUnion(newMember)
-  }, { merge: true });
-
-  const userRef = doc(db, "users", userId);
-  await setDoc(userRef, {
-    userProfilePantryIds: arrayUnion(pantryDoc.id),
-    userProfileCurrentPantryId: pantryDoc.id
-  }, { merge: true });
-
-  return pantryDoc.id;
+/**
+ * Accesso a una dispensa tramite codice invito (instradato a /api/v1/pantries/join).
+ */
+export async function joinPantryWithCode(
+  _userId: string,
+  inviteCode: string,
+  userProfileName?: string
+): Promise<string> {
+  const data = await callPantryApi<{ pantryId: string }>("/api/v1/pantries/join", {
+    method: "POST",
+    body: {
+      inviteCode: inviteCode.trim().toUpperCase(),
+      displayName: userProfileName || undefined,
+    },
+  });
+  return data.pantryId;
 }
 
-//Recupero delle dispense di cui l'utente fa parte
+/**
+ * Recupero resiliente delle dispense dell'utente: usa Promise.allSettled così eventuali
+ * pantryId obsoleti/eliminati in userProfilePantryIds (che restituiscono permission-denied)
+ * non bloccano il caricamento delle dispense valide.
+ */
 export async function getUserPantries(userId: string): Promise<Pantry[]> {
-  const userRef = doc(db, "users", userId);
-  const userSnap = await getDoc(userRef);
-  if (!userSnap.exists()) return []; //Se il documento dell'utente non esiste restituisce array vuoto
+  if (!userId) return [];
+  const userSnap = await getDoc(doc(db, "users", userId));
+  if (!userSnap.exists()) return [];
 
-  const pantryIds = userSnap.data().userProfilePantryIds || [];
-  if (pantryIds.length === 0) return []; //Se l'utente non ha dispense, restituisce array vuoto
+  const rawIds = userSnap.data().userProfilePantryIds;
+  const pantryIds = Array.isArray(rawIds)
+    ? Array.from(new Set(rawIds.filter((id): id is string => typeof id === "string" && id.trim() !== "")))
+    : [];
+  if (pantryIds.length === 0) return [];
+
+  const results = await Promise.allSettled(pantryIds.map((pId) => getDoc(doc(db, "pantries", pId))));
 
   const pantries: Pantry[] = [];
-
-  // Recupero i dettagli di ciascuna dispensa
-  for (const pId of pantryIds) {
-    const pantryRef = doc(db, "pantries", pId);
-    const pantrySnap = await getDoc(pantryRef);
-    if (pantrySnap.exists()) {
-      pantries.push({ ...pantrySnap.data(), pantryId: pantrySnap.id } as Pantry);
+  for (const res of results) {
+    if (res.status === "fulfilled" && res.value.exists()) {
+      pantries.push({ ...res.value.data(), pantryId: res.value.id } as Pantry);
     }
   }
-
   return pantries;
 }
 
-//Abbandono di una dispensa
+/**
+ * Abbandono di una dispensa. Se l'utente è l'unico membro/owner delega a deletePantry.
+ */
 export async function leavePantry(userId: string, pantryId: string) {
   const pantryRef = doc(db, "pantries", pantryId);
   const userRef = doc(db, "users", userId);
@@ -118,215 +160,115 @@ export async function leavePantry(userId: string, pantryId: string) {
 
   const pantryData = pantrySnap.data() as Pantry;
   const members = pantryData.pantryMembers || [];
-
-  const memberObj = members.find(m => m.memberId === userId); //L'utente che vuole uscire
+  const memberObj = members.find((m) => m.memberId === userId);
   if (!memberObj) throw new Error("Non sei membro di questa dispensa");
 
-  if (memberObj.memberRole === "owner" && members.length === 1) {
-    // Se è l'unico membro e proprietario elimino la dispensa ?. Assicurati che sta un messaggio di conferma prima di eliminare
-    // Messaggio modificato se l'utente è l'unico proprietario e membro della dispensa ?
+  if (pantryData.pantryOwnerId === userId && members.length <= 1) {
+    await deletePantry(pantryId);
+    return;
   }
 
-  const batch = writeBatch(db);  //Il batch permette di raggruppare più operazioni 
-
-  // Rimozione utente dalla dispensa
-  batch.update(pantryRef, {
-    pantryMembers: arrayRemove(memberObj)
-  });
-
-  // Rimozione della dispensa dall'utente
-  const userSnap = await getDoc(userRef);
-  let newCurrentPantryId = null;
-  if (userSnap.exists()) {
-    const userData = userSnap.data();
-    if (userData.userProfileCurrentPantryId === pantryId) {
-      // Se era la dispensa corrente, ne impostiamo un'altra, se presente, altrimenti null
-      const remainingPantries = (userData.userProfilePantryIds || []).filter((id: string) => id !== pantryId);
-      newCurrentPantryId = remainingPantries.length > 0 ? remainingPantries[0] : null;
-      batch.update(userRef, {
-        userProfilePantryIds: arrayRemove(pantryId),
-        userProfileCurrentPantryId: newCurrentPantryId
-      });
-    } else {
-      batch.update(userRef, {
-        userProfilePantryIds: arrayRemove(pantryId)
-      });
-    }
-  }
-
-  await batch.commit(); //Salvataggio delle modifiche in batch
-}
-
-//Imposta la dispensa corrente
-export async function setCurrentPantry(userId: string, pantryId: string) {
-  const userRef = doc(db, "users", userId);
-  await setDoc(userRef, {
-    userProfileCurrentPantryId: pantryId
-  }, { merge: true });
-}
-
-//Aggiorna il nome della dispensa
-export async function updatePantryName(pantryId: string, newName: string) {
-  const pantryRef = doc(db, "pantries", pantryId);
-  await setDoc(pantryRef, { pantryName: newName, pantryUpdatedAt: serverTimestamp() }, { merge: true });
-}
-
-//Aggiorna le categorie della dispensa
-export async function updatePantryCategories(pantryId: string, newCategories: string[]) {
-  const pantryRef = doc(db, "pantries", pantryId);
-  await setDoc(pantryRef, { pantryCategories: newCategories, pantryUpdatedAt: serverTimestamp() }, { merge: true });
-}
-
-//Aggiorna le icone/emoji personalizzate delle categorie della dispensa
-export async function updatePantryCategoryIcons(pantryId: string, newCategoryIcons: Record<string, string>) {
-  const pantryRef = doc(db, "pantries", pantryId);
-  await setDoc(pantryRef, { pantryCategoryIcons: newCategoryIcons, pantryUpdatedAt: serverTimestamp() }, { merge: true });
-}
-
-//Rimuove un membro specifico (solo owner può chiamarla, l'autorizzazione la gestiamo nella UI/Firestore rules)
-export async function removeMemberFromPantry(pantryId: string, memberToRemoveId: string) {
-  const pantryRef = doc(db, "pantries", pantryId);
-  const pantrySnap = await getDoc(pantryRef);
-  if (!pantrySnap.exists()) throw new Error("Dispensa non trovata");
-
-  const pantryData = pantrySnap.data() as Pantry;
-  const members = pantryData.pantryMembers || [];
-  
-  const memberObj = members.find(m => m.memberId === memberToRemoveId);
-  if (!memberObj) throw new Error("Utente non trovato nella dispensa");
-
-  if (memberObj.memberRole === "owner") {
-    throw new Error("Impossibile rimuovere l'owner. L'owner deve prima cedere il ruolo o eliminare la dispensa.");
+  if (pantryData.pantryOwnerId === userId) {
+    throw new Error(
+      "Prima di abbandonare la dispensa devi trasferire il ruolo Owner a un altro membro."
+    );
   }
 
   const batch = writeBatch(db);
   batch.update(pantryRef, {
     pantryMembers: arrayRemove(memberObj),
-    pantryUpdatedAt: serverTimestamp()
+    pantryMemberIds: arrayRemove(userId),
+    pantryUpdatedAt: serverTimestamp(),
   });
 
-  const userRef = doc(db, "users", memberToRemoveId);
   const userSnap = await getDoc(userRef);
   if (userSnap.exists()) {
     const userData = userSnap.data();
-    let newCurrentPantryId = userData.userProfileCurrentPantryId;
-    if (newCurrentPantryId === pantryId) {
-      const remainingPantries = (userData.userProfilePantryIds || []).filter((id: string) => id !== pantryId);
-      newCurrentPantryId = remainingPantries.length > 0 ? remainingPantries[0] : null;
-    }
-    batch.update(userRef, {
-      userProfilePantryIds: arrayRemove(pantryId),
-      userProfileCurrentPantryId: newCurrentPantryId
-    });
-  }
-
-  await batch.commit();
-}
-
-//Aggiorna il ruolo di un membro (da owner a editor o viceversa)
-export async function updateMemberRoleInPantry(pantryId: string, memberIdToUpdate: string, newRole: "owner" | "editor") {
-  const pantryRef = doc(db, "pantries", pantryId);
-  const pantrySnap = await getDoc(pantryRef);
-  if (!pantrySnap.exists()) throw new Error("Dispensa non trovata");
-
-  const pantryData = pantrySnap.data() as Pantry;
-  const members = pantryData.pantryMembers || [];
-  
-  const memberObj = members.find(m => m.memberId === memberIdToUpdate);
-  if (!memberObj) throw new Error("Utente non trovato nella dispensa");
-
-  // Rimuovi il vecchio oggetto membro e aggiungi il nuovo con il ruolo aggiornato
-  const updatedMemberObj = { ...memberObj, memberRole: newRole };
-  
-  const batch = writeBatch(db);
-  batch.update(pantryRef, {
-    pantryMembers: arrayRemove(memberObj)
-  });
-  batch.update(pantryRef, {
-    pantryMembers: arrayUnion(updatedMemberObj),
-    pantryUpdatedAt: serverTimestamp()
-  });
-
-  await batch.commit();
-}
-
-//Elimina completamente la dispensa e la rimuove da tutti i membri
-export async function deletePantry(pantryId: string) {
-  const pantryRef = doc(db, "pantries", pantryId);
-  const pantrySnap = await getDoc(pantryRef);
-  
-  if (!pantrySnap.exists()) return;
-
-  const pantryData = pantrySnap.data() as Pantry;
-  const members = pantryData.pantryMembers || [];
-  
-  const batch = writeBatch(db);
-
-  // Per ogni membro, rimuovi la dispensa dai loro riferimenti
-  for (const member of members) {
-    const userRef = doc(db, "users", member.memberId);
-    const userSnap = await getDoc(userRef);
-    if (userSnap.exists()) {
-      const userData = userSnap.data();
-      let newCurrentPantryId = userData.userProfileCurrentPantryId;
-      if (newCurrentPantryId === pantryId) {
-        const remainingPantries = (userData.userProfilePantryIds || []).filter((id: string) => id !== pantryId);
-        newCurrentPantryId = remainingPantries.length > 0 ? remainingPantries[0] : null;
-      }
+    if (userData.userProfileCurrentPantryId === pantryId) {
+      const remainingPantries = (userData.userProfilePantryIds || []).filter(
+        (id: string) => id !== pantryId
+      );
       batch.update(userRef, {
         userProfilePantryIds: arrayRemove(pantryId),
-        userProfileCurrentPantryId: newCurrentPantryId
+        userProfileCurrentPantryId: remainingPantries.length > 0 ? remainingPantries[0] : null,
+      });
+    } else {
+      batch.update(userRef, {
+        userProfilePantryIds: arrayRemove(pantryId),
       });
     }
   }
 
-  // Nota: I prodotti all'interno della dispensa rimarrebbero "orfani" in Firestore,
-  // la prassi corretta in un DB NoSQL sarebbe eliminare anche tutti i subcollection/documenti dei prodotti.
-  // Dato che i prodotti potrebbero essere nella collection "products" con campo "pantryId", 
-  // andrebbero eliminati. Se serve, fare una query per eliminare i prodotti della dispensa.
-  // Qui eliminiamo solo la root della dispensa per semplicità, o dovremmo usare una Cloud Function.
-  
-  // Eliminazione della dispensa
-  batch.delete(pantryRef);
-  
   await batch.commit();
 }
-import { Product } from "@/types/firestore/productType";
 
-function toValidDate(val: unknown): Date | null {
-  if (!val) return null;
-  if (val instanceof Date) return val;
-  if (typeof val === "object" && "toDate" in val && typeof (val as { toDate: () => unknown }).toDate === "function") {
-    return (val as Timestamp).toDate();
-  }
-  if (typeof val === "string" || typeof val === "number") {
-    const d = new Date(val);
-    return isNaN(d.getTime()) ? null : d;
-  }
-  return null;
+export async function setCurrentPantry(userId: string, pantryId: string) {
+  const userRef = doc(db, "users", userId);
+  await setDoc(userRef, { userProfileCurrentPantryId: pantryId }, { merge: true });
 }
 
-export function getEffectiveExpiryDate(product: Product): Date | null {
-  // Se l'alimento è congelato, la scadenza effettiva è determinata dalla conservazione nel freezer
-  if (product.isFrozen) {
-    const frozenExpiry = toValidDate(product.productFrozenExpiryAt);
-    if (frozenExpiry) return frozenExpiry;
+export async function updatePantryName(pantryId: string, newName: string) {
+  const pantryRef = doc(db, "pantries", pantryId);
+  await setDoc(
+    pantryRef,
+    { pantryName: newName, pantryUpdatedAt: serverTimestamp() },
+    { merge: true }
+  );
+}
 
-    const frozenAt = toValidDate(product.productFrozenAt);
-    if (frozenAt) {
-      const fallbackMonths = product.frozenMonthsDuration || 3;
-      const d = new Date(frozenAt);
-      d.setMonth(d.getMonth() + fallbackMonths);
-      return d;
+export async function updatePantryCategories(pantryId: string, newCategories: string[]) {
+  const pantryRef = doc(db, "pantries", pantryId);
+  await setDoc(
+    pantryRef,
+    { pantryCategories: newCategories, pantryUpdatedAt: serverTimestamp() },
+    { merge: true }
+  );
+}
+
+export async function updatePantryCategoryIcons(
+  pantryId: string,
+  newCategoryIcons: Record<string, string>
+) {
+  const pantryRef = doc(db, "pantries", pantryId);
+  await setDoc(
+    pantryRef,
+    { pantryCategoryIcons: newCategoryIcons, pantryUpdatedAt: serverTimestamp() },
+    { merge: true }
+  );
+}
+
+/**
+ * Rimuove un membro (instradato a /api/v1/pantries/[pantryId]/members/remove).
+ */
+export async function removeMemberFromPantry(pantryId: string, memberToRemoveId: string) {
+  await callPantryApi<{ removed: boolean }>(`/api/v1/pantries/${encodeURIComponent(pantryId)}/members/remove`, {
+    method: "POST",
+    body: { memberId: memberToRemoveId },
+  });
+}
+
+/**
+ * Aggiorna il ruolo di un membro (instradato a /api/v1/pantries/[pantryId]/members/role).
+ */
+export async function updateMemberRoleInPantry(
+  pantryId: string,
+  memberIdToUpdate: string,
+  newRole: "owner" | "editor"
+) {
+  await callPantryApi<{ updated: boolean }>(
+    `/api/v1/pantries/${encodeURIComponent(pantryId)}/members/role`,
+    {
+      method: "PATCH",
+      body: { memberId: memberIdToUpdate, role: newRole },
     }
-  }
+  );
+}
 
-  const openedExpiry = toValidDate(product.productOpenedExpiryAt);
-  const productExpiry = toValidDate(product.expiryDateProduct);
-
-  if (openedExpiry && productExpiry) {
-    return openedExpiry.getTime() < productExpiry.getTime() ? openedExpiry : productExpiry;
-  }
-
-  return openedExpiry || productExpiry || null;
+/**
+ * Elimina completamente la dispensa a cascata (instradato a DELETE /api/v1/pantries/[pantryId]).
+ */
+export async function deletePantry(pantryId: string) {
+  await callPantryApi<{ deleted: boolean }>(`/api/v1/pantries/${encodeURIComponent(pantryId)}`, {
+    method: "DELETE",
+  });
 }

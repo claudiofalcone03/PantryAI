@@ -18,24 +18,26 @@ PantryAI is engineered as an offline-first, progressive web application (PWA) wi
           ┌───────────────────┼───────────────────────────┐
           │                   │                           │
           ▼                   ▼                           ▼
-┌──────────────────┐ ┌──────────────────┐ ┌──────────────────────────────┐
-│  DATA & OFFLINE  │ │    AI ENGINE     │ │     LIVE VOICE ENGINE        │
-│ • Firestore v12  │ │ • Genkit 1.39    │ │ • GeminiLiveClient           │
-│   (Persistent    │ │ • 10 Typed Flows │ │ • Bidi WebSocket             │
-│    Local Cache)  │ │ • Gemini Flash   │ │ • Web Audio API (PCM 16/24k) │
-│ • IndexedDB      │ │   (3.1 / 3.8)    │ │ • Acoustic Echo Guard        │
-│   (Mutations)    │ │ • SSRF / DoS Safe│ │ • Instant Barge-in Detection │
-│ • SyncManager    │ │ • Server Actions │ └──────────────────────────────┘
-└──────────────────┘ └──────────────────┘
-          │                   ▲                           ▲
-          ▼                   │                           │
-┌──────────────────────────────────────────────────────────────────────────┐
-│                           SERVER & CLOUD LAYER                           │
-│ • Next.js 16 Route Handlers: /api/mcp, /api/cron/check-expirations       │
-│ • Firebase Admin v14 (FCM Push Multicast, Auth Token Validation)         │
-│ • Google AI Studio / Gemini API Endpoints                                │
-│ • Open Food Facts API (Barcode & Nutritional Enrichment, Agribalyse CO2) │
-└──────────────────────────────────────────────────────────────────────────┘
+│ ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────────────────┐ │
+│ │  DATA & OFFLINE  │ │    AI ENGINE     │ │     LIVE VOICE ENGINE        │ │
+│ │ • Firestore v12  │ │ • Genkit 1.39    │ │ • GeminiLiveClient           │ │
+│ │   (Single-layer  │ │ • 12 Typed Flows │ │ • Ephemeral Token Bidi WS    │ │
+│ │    Persistent    │ │ • Gemini Flash   │ │ • Web Audio API (PCM 16/24k) │ │
+│ │    Local Cache)  │ │   (3.1 / 3.8)    │ │ • Acoustic Echo Guard        │ │
+│ │ • Zero custom    │ │ • safeAiGenerate │ │ • Barge-in + serverTurnActive│ │
+│ │   IndexedDB sync │ │ • REST /api/v1/* │ └──────────────────────────────┘ │
+│ └──────────────────┘ └──────────────────┘                                  │
+│           │                   ▲                           ▲                │
+│           ▼                   │                           │                │
+│ ┌────────────────────────────────────────────────────────────────────────┐ │
+│ │                           SERVER & CLOUD LAYER                         │ │
+│ │ • REST API v1 (/api/v1/pantries/*, /ai/*, /mcp/token, /notifications)  │ │
+│ │ • MCP JSON-RPC 2.0 (/api/mcp + scripts/mcp-stdio.ts via lib/mcp/)      │ │
+│ │ • Cron fail-closed (/api/cron/check-expirations via vercel.json)       │ │
+│ │ • Pure Domain Layer (lib/domain/: 0 Firebase/Next/React imports)       │ │
+│ │ • Firebase Admin v14 (Auth JWT verification, FCM Web Push + APNs)      │ │
+│ │ • Open Food Facts API (Barcode & Nutritional Enrichment)               │ │
+│ └────────────────────────────────────────────────────────────────────────┘ │
 ```
 
 ---
@@ -97,28 +99,32 @@ Firestore enforces 345 lines of fine-grained RBAC rules:
   - **Fallback Engine (`safeAiGenerate`)**: Catches HTTP 503 / `UNAVAILABLE` / high-demand errors and automatically retries using `gemini-3.8-flash`.
   - **JSON Extractor (`extractJsonFromResponse`)**: Robust parser handling Markdown code blocks (` ```json `), preambles, and cleaning trailing commas in LLM JSON payloads.
 
-### 4.2 The 10 Genkit AI Flows (`lib/genkit/flows.ts` & `manifest.ts`)
+### 4.2 The 12 Genkit AI Flows (`lib/genkit/flows/*` & `manifest.ts`)
 
 | Flow Identifier | Category | Input | Output / Capabilities |
 |---|---|---|---|
-| `analyzeImageProductsFlow` | Vision | Base64 image (max 15MB, SSRF filtered) | Identifies up to 8 food items concurrently, performs OCR on printed packaging expiry dates, estimates produce freshness, returns confidence scores. |
-| `voiceDictationParserFlow` | Voice | Base64 audio (WebM/MP4, max 15MB) | Transcribes speech and parses intent into structured inventory operations (open, freeze, consume, restock, buy) with fuzzy inventory matching. |
-| `pantryCopilotFlow` | Assistant | Message, history, pantry inventory, memory | Generates conversational answers + executable Action Cards (`add_product`, `update_quantity`, `consume_product`, `open_product`, `freeze_product`, `unfreeze_product`, `add_to_shopping_list`). |
-| `recipeExpirationFlow` | Recipes | Expiring products with quantities | Suggests creative zero-waste recipes prioritizing ingredients closest to expiration. |
-| `recipeFromIngredientsFlow` | Recipes | Selected ingredient strings | Creates bespoke recipes strictly bounded by the selected inventory items. |
-| `recipeChatbotFlow` | Chat | Culinary question, pantry items | Interactive conversational gastronomic chef. |
-| `antiWasteWeeklyPlanFlow` | Planning | 7-day date list, expiring products | Schedules 7 days x 4 meal slots (`colazione`, `pranzo`, `merenda`, `cena`), front-loading expiring items to Mon-Wed. |
-| `singleMealSuggestionFlow` | Planning | Slot type, day, expiring products | Recommends a targeted meal for a specific empty calendar slot. |
-| `extractStructuredRecipeFlow`| Parsing | Freeform text or chat recipe | Converts unstructured markdown or chat text into a typed `Recipe` schema with parsed ingredients, quantities, and steps. |
-| `detectMemoryPrinciplesFlow` | Memory | User chat message, known facts | Autonomously detects long-term personal facts (taste preferences, allergies, dietary constraints, household size) and formats them into atomic principles. |
+| `analyzeImageProductsFlow` | Vision | Base64 image (max 4.5MB, MIME whitelist, SSRF filtered) | Identifies food items, performs OCR on expiry dates, estimates produce freshness with today's date injected. |
+| `voiceDictationParserFlow` | Voice | Base64 audio (WebM/MP4, max 15MB, SSRF filtered) | Transcribes speech and parses intent into structured inventory operations with strict dietary-safe matching. |
+| `pantryCopilotFlow` | Assistant | Message, history, pantry inventory, memory | Generates conversational answers + validated Action Cards (`add_product`, `update_quantity`, `consume_product`, `open_product`, `freeze_product`, `unfreeze_product`, `add_to_shopping_list`, `add_memory_fact`). |
+| `recipeExpirationFlow` | Recipes | Expiring products, `userDietaryContext` | Suggests creative zero-waste recipes prioritizing ingredients closest to expiration. |
+| `recipeFromIngredientsFlow` | Recipes | Selected ingredient strings, `userDietaryContext` | Creates bespoke recipes strictly bounded by the selected inventory items. |
+| `recipeChatbotFlow` | Chat | Culinary question, history (last 12), pantry items, `userDietaryContext` | Interactive conversational gastronomic chef. |
+| `antiWasteWeeklyPlanFlow` | Planning | 7-day date list, expiring products, `userDietaryContext` | Schedules 7 days x 4 meal slots (`colazione`, `pranzo`, `merenda`, `cena`), 45s/8192 tokens budget. |
+| `singleMealSuggestionFlow` | Planning | Slot type, day, expiring products, `userDietaryContext` | Recommends a targeted meal for a specific empty calendar slot. |
+| `extractStructuredRecipeFlow`| Parsing | Freeform text or chat recipe | Converts unstructured markdown or chat text into a typed `Recipe` schema. |
+| `generateMealInstructionsFlow` | Recipes | Meal title, ingredients, notes, `userDietaryContext` | Generates concise step-by-step cooking instructions for a scheduled meal slot. |
+| `detectMemoryPrinciplesFlow` | Memory | User chat message, known facts | Autonomously detects long-term personal facts and formats them into atomic principles. |
+| `memorySpecialistFlow` | Memory | Message, history, `userDietaryContext` | Dedicated memory specialist returning `success: false` and empty actions on errors (no false successes). |
 
 ---
 
 ## 5. Real-Time Multimodal Voice Engine (`GeminiLiveClient`)
 
 PantryAI includes a native bidirectional streaming voice assistant (`lib/audio/geminiLiveClient.ts`):
-- **Protocol**: Direct WebSocket connection to Google AI Studio Live API:
-  `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=...`
+- **Protocol**: Direct WebSocket connection via **Ephemeral Token** (`POST /api/v1/ai/live-token` → Google `v1alpha/auth_tokens`):
+  `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=...`
+  Never exposes the server `GEMINI_API_KEY` to browsers or mobile clients.
+- **Input format**: Sends audio chunks via `realtimeInput.audio` (never deprecated `mediaChunks`).
 - **Model**: `gemini-3.8-live` (or `gemini-2.5-flash-native-audio`).
 - **Audio Pipeline**:
   - Captures microphone input via browser `navigator.mediaDevices.getUserMedia`.
@@ -138,55 +144,20 @@ PantryAI implements a full-featured Model Context Protocol (MCP) server, allowin
 
 ### 6.1 Dual Transport Architecture
 1. **Remote HTTP Endpoint (`app/api/mcp/route.ts`)**:
-   - JSON-RPC 2.0 streamable endpoint at `/api/mcp`.
-   - Authenticated via Bearer token (`users/{userId}.mcpToken`), generated and rotated directly in `/profilo`.
-   - Supports `initialize`, `ping`, `tools/list`, `tools/call`, `prompts/list`, and `resources/list`.
-2. **Local Stdio CLI (`scripts/mcp-server.mjs`)**:
-   - Stdio transport for local agent execution.
-   - Reads token from `PANTRY_MCP_TOKEN` environment variable.
+   - JSON-RPC 2.0 endpoint at `/api/mcp` with full CORS headers (including `OPTIONS` and `204` for `notifications/*`).
+   - Authenticated via opaque Bearer token (`pantry_mcp_*`), verified by SHA-256 hash lookup in server-only `mcpTokens/{tokenHash}` (managed via `/api/v1/mcp/token`).
+   - Supports `initialize`, `ping`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `resources/list`, and `resources/read`.
+2. **Local Stdio CLI (`scripts/mcp-stdio.ts`)**:
+   - Thin stdio transport reusing the exact same `lib/mcp/` canonical modules.
+   - Requires a valid `PANTRY_MCP_TOKEN` environment variable (no fallback to first DB user).
 
-### 6.2 Tool Ecosystem (`lib/mcp/tools.ts`)
-Over 28 tools covering:
-- **Inventory**: `pantry_get_summary`, `pantry_list_items`, `pantry_get_item`, `pantry_add_item`, `pantry_update_item`, `pantry_open_item`, `pantry_freeze_item`, `pantry_unfreeze_item`, `pantry_consume_item`, `pantry_delete_item`, `pantry_export_all_data`.
-- **Shopping List**: `shopping_list_get`, `shopping_list_add`, `shopping_list_set_status`, `shopping_list_checkout`, `shopping_list_remove`.
-- **Meal Planning**: `meal_plan_get_weekly`, `meal_plan_set_slot`, `meal_plan_remove_slot`, `meal_plan_clear_week`.
-- **Recipes**: `recipes_list`, `recipes_get`, `recipes_save`, `recipes_delete`, `recipes_suggest_anti_waste`.
-- **History & Waste**: `history_get_logs`, `history_get_summary`.
-- **Management**: `pantry_list_pantries`, `pantry_switch_current`, `pantry_manage_categories`.
+### 6.2 Tool Ecosystem (`lib/mcp/tools/*`)
+31 modular tools across `inventory.ts`, `shopping.ts`, `recipes.ts`, `mealPlan.ts`, `history.ts`, and `pantries.ts` (routed via `lib/mcp/tools/index.ts` with uniform `{ isError: true }` error wrapping).
 
 ---
 
-## 7. 3-Tier Offline-First Data Synchronization
+## 7. Single-Layer Offline Persistence
 
-```
-┌────────────────────────────────────────────────────────┐
-│               TIER 1: FIRESTORE PERSISTENT             │
-│            Multi-tab IndexedDB cache manager           │
-└───────────────────────────┬────────────────────────────┘
-                            │
-┌───────────────────────────▼────────────────────────────┐
-│               TIER 2: BROWSER INDEXEDDB                │
-│    Database: PantryAIOfflineDB (v1)                    │
-│    Stores: cachedProducts, cachedShoppingItems,        │
-│            mutationsQueue                              │
-└───────────────────────────┬────────────────────────────┘
-                            │
-┌───────────────────────────▼────────────────────────────┐
-│               TIER 3: SYNCMANAGER REPLAY               │
-│    Queues failed/offline mutations                     │
-│    Listens to 'online' event & replays FIFO            │
-│    Dispatches: 'inventory-updated', 'shopping-updated' │
-└────────────────────────────────────────────────────────┘
-```
-
-1. **Tier 1 (Firestore Multi-Tab Cache)**: Firestore Client SDK retains local copies of active queries across browser tabs.
-2. **Tier 2 (Client IndexedDB `PantryAIOfflineDB`)**: Explicit client-side offline object stores (`cachedProducts`, `cachedShoppingItems`, `mutationsQueue`) managed by `lib/offline/indexedDb.ts`.
-3. **Tier 3 (SyncManager `lib/offline/syncManager.ts`)**:
-   - Catches mutation failures when `navigator.onLine === false` or network drops.
-   - Enqueues mutation payloads (`CONSUME_PRODUCT`, `OPEN_PRODUCT`, `UPDATE_PRODUCT_QTY`, `SET_SHOPPING_STATUS`, etc.).
-   - Replays mutations in chronological order once connectivity is restored.
-   - Broadcasts DOM events (`inventory-updated`, `shopping-list-updated`) to synchronize active React views.
-4. **Service Worker (`app/sw.ts` via Serwist)**:
-   - Caches static Next.js assets (`CacheFirst` / `StaleWhileRevalidate`).
-   - Caches Open Food Facts image URLs (`https://images.openfoodfacts.org/...`) with a 14-day expiry.
-   - Listens to Web Push events (`push`, `notificationclick`) for expiry reminders.
+PantryAI uses **Firestore Native `persistentLocalCache`** (multi-tab IndexedDB cache managed by the Firebase SDK) as its single offline source of truth:
+- Custom IndexedDB caches and parallel replay queues (`lib/offline/`) were removed to prevent split-brain conflicts with Firestore.
+- **Service Worker (`app/sw.ts` via Serwist)**: precaches App Shell assets, caches Open Food Facts images, and handles Web Push events (`push`, `notificationclick`) using `/icon-192x192.png`.

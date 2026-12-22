@@ -12,22 +12,25 @@
     "typecheck": "tsc --noEmit",
     "genkit": "node scripts/start-genkit.mjs",
     "genkit:ui": "node scripts/start-genkit-ui.mjs",
-    "genkit:test": "tsx scripts/test-genkit-flows.mjs"
+    "genkit:test": "tsx scripts/test-genkit-flows.mjs",
+    "test": "tsx --test tests/*.test.ts",
+    "mcp:stdio": "tsx scripts/mcp-stdio.ts",
+    "migrate:v2": "tsx scripts/migrate-firestore-v2.ts"
   },
   "dependencies": {
     "@genkit-ai/google-genai": "^1.39.0",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@serwist/next": "^9.5.11",
     "firebase": "^12.13.0",
     "firebase-admin": "^14.1.0",
     "genkit": "^1.39.0",
     "html5-qrcode": "^2.3.8",
     "lucide-react": "^1.16.0",
-    "next": "16.2.6",
+    "next": "16.5.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "serwist": "^9.5.11",
-    "zod": "^3.24.2"
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -35,9 +38,10 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.6",
+    "eslint-config-next": "16.5.3",
     "genkit-cli": "^1.39.0",
     "tailwindcss": "^4",
+    "tsx": "^4.19.2",
     "typescript": "^5"
   }
 }

@@ -24,9 +24,12 @@ export interface PerformanceData {
 }
 
 const DATA_DIR = path.join(process.cwd(), 'performance-data');
+const CSV_HEADER = 'Timestamp,Name,Duration(ms),Status,PayloadSize,AdditionalInfo\n';
 
-// Sanitizzazione contro CSV Injection e Directory Traversal
-function sanitizeCsvValue(val: unknown): string {
+/**
+ * Sanitizzazione contro CSV Formula Injection, newline injection e virgole non escapate.
+ */
+export function sanitizeCsvValue(val: unknown): string {
   if (val === undefined || val === null) return '';
   let str = String(val).replace(/[\r\n]+/g, ' ').trim();
   // Difesa contro CSV Formula Injection (=, +, -, @, tab)
@@ -34,6 +37,21 @@ function sanitizeCsvValue(val: unknown): string {
     str = `'${str}`;
   }
   return str.replace(/,/g, ';');
+}
+
+/**
+ * Formatta una riga CSV generando il timestamp esclusivamente lato server e sanitizzando tutti i campi.
+ */
+export function formatPerformanceCsvRow(data: PerformanceData, now: Date = new Date()): string {
+  const ts = sanitizeCsvValue(now.toISOString());
+  const cleanName = sanitizeCsvValue(data.name);
+  const cleanDuration = Number.isFinite(data.durationMs) ? data.durationMs.toFixed(2) : '0.00';
+  const cleanStatus = data.status === 'error' ? 'error' : 'success';
+  const cleanSize =
+    data.payloadSize !== undefined && Number.isFinite(data.payloadSize) ? data.payloadSize : '';
+  const cleanInfo = sanitizeCsvValue(data.additionalInfo);
+
+  return `${ts},${cleanName},${cleanDuration},${cleanStatus},${cleanSize},${cleanInfo}\n`;
 }
 
 export function isServerPerformanceLoggingEnabled(): boolean {
@@ -57,7 +75,7 @@ export async function appendPerformanceData(category: MetricCategory, data: Perf
 
   // Se siamo in ambiente serverless di Vercel (read-only filesystem), logga in console e non su disco
   if (process.env.VERCEL) {
-    console.info(`[Perf Metric] [${category}] ${data.name}: ${data.durationMs}ms (${data.status})`);
+    console.info(`[Perf Metric] [${category}] ${sanitizeCsvValue(data.name)}: ${data.durationMs}ms (${data.status})`);
     return;
   }
 
@@ -67,23 +85,24 @@ export async function appendPerformanceData(category: MetricCategory, data: Perf
     // Nome file rigorosamente isolato nella directory consentita
     const safeCategory = path.basename(`${category}.csv`);
     const filePath = path.join(DATA_DIR, safeCategory);
+    const row = formatPerformanceCsvRow(data);
 
-    const fileExists = await fs.access(filePath).then(() => true).catch(() => false);
-
-    const ts = data.timestamp || new Date().toISOString();
-    const cleanName = sanitizeCsvValue(data.name);
-    const cleanDuration = Number.isFinite(data.durationMs) ? data.durationMs.toFixed(2) : '0.00';
-    const cleanStatus = data.status === 'error' ? 'error' : 'success';
-    const cleanSize = data.payloadSize !== undefined && Number.isFinite(data.payloadSize) ? data.payloadSize : '';
-    const cleanInfo = sanitizeCsvValue(data.additionalInfo);
-
-    const row = `${ts},${cleanName},${cleanDuration},${cleanStatus},${cleanSize},${cleanInfo}\n`;
-
-    if (!fileExists) {
-      const header = `Timestamp,Name,Duration(ms),Status,PayloadSize,AdditionalInfo\n`;
-      await fs.writeFile(filePath, header + row, 'utf-8');
-    } else {
-      await fs.appendFile(filePath, row, 'utf-8');
+    // Apertura atomica esclusiva ("wx") per creare l'header evitando race TOCTOU
+    let fileHandle: fs.FileHandle | null = null;
+    try {
+      fileHandle = await fs.open(filePath, 'wx');
+      await fileHandle.writeFile(CSV_HEADER + row, 'utf-8');
+    } catch (openErr: unknown) {
+      const code = (openErr as NodeJS.ErrnoException)?.code;
+      if (code === 'EEXIST') {
+        await fs.appendFile(filePath, row, 'utf-8');
+      } else {
+        throw openErr;
+      }
+    } finally {
+      if (fileHandle) {
+        await fileHandle.close();
+      }
     }
   } catch (err) {
     // Non propagare errori su filesystem in produzione

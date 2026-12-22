@@ -13,14 +13,14 @@ Welcome to **PantryAI** (`pantry-ai-pwa` v1.1.0-beta). This document is the prim
 | Dimension | Specification |
 |---|---|
 | **App Name & Version** | `pantry-ai-pwa` v1.1.0-beta |
-| **Active Git Branch** | `dev` (feature development) |
-| **Framework & Engine** | Next.js 16.2.6 (App Router, Webpack bundling) + React 19.2.4 |
+| **Active Git Branch** | `dev-v2` (backend refactor & hardening) |
+| **Framework & Engine** | Next.js 16.5.3 (App Router, Webpack bundling) + React 19.2.4 |
 | **Styling** | Tailwind CSS v4 (`@tailwindcss/postcss`) with CSS-first `@theme` |
 | **Database & Auth** | Cloud Firestore + Firebase Auth (Client v12.13.0, Admin v14.1.0) |
-| **Offline Architecture** | 3-Tier Sync: Firestore persistent cache + IndexedDB (`PantryAIOfflineDB`) + Serwist PWA Service Worker (`app/sw.ts`) |
-| **AI Framework** | Google Genkit v1.39.0 with 10 typed flows (`lib/genkit/flows.ts`) |
-| **Multimodal Real-Time Audio** | Gemini Live Multimodal WebSocket client (`gemini-3.8-live` in `lib/audio/geminiLiveClient.ts`) |
-| **Model Context Protocol** | Dual-mode MCP server: HTTP JSON-RPC 2.0 (`/api/mcp`) + stdio CLI (`scripts/mcp-server.mjs`) |
+| **Offline Architecture** | Single-layer Firestore Native `persistentLocalCache` + Serwist PWA Service Worker (`app/sw.ts`) |
+| **AI Framework** | Google Genkit v1.39.0 with 12 typed flows (`lib/genkit/flows/*`) |
+| **Multimodal Real-Time Audio** | Gemini Live Multimodal WebSocket client via Ephemeral Tokens (`lib/audio/geminiLiveClient.ts`) |
+| **Model Context Protocol** | Canonical modular MCP server (`lib/mcp/`): HTTP JSON-RPC 2.0 (`/api/mcp`) + stdio CLI (`scripts/mcp-stdio.ts`) |
 
 ---
 
@@ -30,7 +30,8 @@ Instead of browsing source directories, jump directly to the relevant modular do
 
 | Need / Topic | Document Link | Description |
 |---|---|---|
-| **System Topology & Architecture** | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | High-level topology, App Router layout shell, guards, Firebase integration, 10 Genkit flows, Gemini Live WebSockets audio engine, MCP server, 3-tier offline sync. |
+| **System Topology & Architecture** | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | High-level topology, App Router layout shell, guards, Firebase integration, 12 Genkit flows, Gemini Live Ephemeral Tokens audio engine, modular MCP server, single-layer Firestore offline cache. |
+| **REST API v1 Contract** | [`API_CONTRACT.md`](./API_CONTRACT.md) | Canonical `/api/v1/*` contract, Bearer auth, uniform `{ ok, data | error }` envelope, Swift `Codable` mapping, error codes, and canonical Firestore v2 schemas. |
 | **Tech Stack & Exact Versions** | [`TECH_STACK.md`](./TECH_STACK.md) | Exact runtime and library versions, Next.js 16 breaking change rules, bundler settings (`--webpack`), PostCSS / Tailwind v4 pipeline, required env vars. |
 | **Data Models & Firestore Schemas** | [`DATA_MODELS.md`](./DATA_MODELS.md) | Firestore collections (`/users`, `/pantries`, `/products`, `/shoppingListItems`), subcollections, TypeScript types, effective expiry computation, frozen logic, IndexedDB schema. |
 | **Coding Conventions & Best Practices** | [`CONVENTIONS.md`](./CONVENTIONS.md) | App Router conventions, client vs server components, server action flows, React 19 effect rules, Tailwind v4 usage, Conventional Commits standard. |
@@ -52,13 +53,16 @@ npm run typecheck
 # 2. Lint: Validate Next.js core web vitals and ESLint rules
 npm run lint
 
-# 3. AI Test Suite: Validate all 10 Genkit flows, SSRF defenses, and JSON extraction
+# 3. Unit Tests: Validate pure domain, server helpers, and MCP protocol
+npm test
+
+# 4. AI Test Suite: Validate all 12 Genkit flows, SSRF/MIME/DoS defenses, and safeAiGenerate
 npm run genkit:test
 
-# 4. Dev Server: Run local server (binds to 0.0.0.0 for mobile LAN testing)
+# 5. Dev Server: Run local server (binds to 0.0.0.0 for mobile LAN testing)
 npm run dev
 
-# 5. Dev Server with HTTPS (Required for camera and microphone testing on LAN)
+# 6. Dev Server with HTTPS (Required for camera and microphone testing on LAN)
 npm run dev:https
 ```
 

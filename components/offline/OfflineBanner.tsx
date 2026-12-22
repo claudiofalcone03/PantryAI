@@ -1,57 +1,66 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { WifiOff, RefreshCw, CheckCircle2 } from "lucide-react";
-import { subscribeToSyncStatus, syncOfflineMutations } from "@/lib/offline/syncManager";
-import { getPendingMutations } from "@/lib/offline/indexedDb";
+import { waitForPendingWrites } from "firebase/firestore";
+import { db } from "@/lib/firebase";
 
 export function OfflineBanner() {
   const [isOnline, setIsOnline] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
   const [showSyncedSuccess, setShowSyncedSuccess] = useState(false);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
 
+    const clearHideTimer = () => {
+      if (hideTimerRef.current) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+
+    // Sincronizza stato iniziale con navigator.onLine
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsOnline(navigator.onLine);
 
-    // Controlla subito se ci sono mutazioni in sospeso
-    getPendingMutations().then((m) => setPendingCount(m.length));
-
-    const handleOnline = () => {
+    const handleOnline = async () => {
+      clearHideTimer();
       setIsOnline(true);
-      syncOfflineMutations();
+      setIsSyncing(true);
+      try {
+        await waitForPendingWrites(db);
+        setShowSyncedSuccess(true);
+        hideTimerRef.current = setTimeout(() => {
+          setShowSyncedSuccess(false);
+          hideTimerRef.current = null;
+        }, 3500);
+      } catch (err) {
+        console.warn("[OfflineBanner] Avviso attesa scritture pendenti Firestore:", err);
+      } finally {
+        setIsSyncing(false);
+      }
     };
 
     const handleOffline = () => {
+      clearHideTimer();
       setIsOnline(false);
-      getPendingMutations().then((m) => setPendingCount(m.length));
+      setIsSyncing(false);
+      setShowSyncedSuccess(false);
     };
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
 
-    const unsubscribe = subscribeToSyncStatus((status) => {
-      setIsSyncing(status.isSyncing);
-      setPendingCount(status.pendingCount);
-
-      if (!status.isSyncing && status.lastSyncedAt && status.pendingCount === 0) {
-        setShowSyncedSuccess(true);
-        const timer = setTimeout(() => setShowSyncedSuccess(false), 3500);
-        return () => clearTimeout(timer);
-      }
-    });
-
     return () => {
+      clearHideTimer();
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
-      unsubscribe();
     };
   }, []);
 
-  // Se siamo online e non c'è nulla da segnalare, non renderizzare nulla
-  if (isOnline && !isSyncing && !showSyncedSuccess && pendingCount === 0) {
+  if (isOnline && !isSyncing && !showSyncedSuccess) {
     return null;
   }
 
@@ -71,16 +80,13 @@ export function OfflineBanner() {
         <>
           <WifiOff className="w-3.5 h-3.5 shrink-0 animate-pulse" />
           <span>
-            <strong>Modalità offline attiva:</strong> le modifiche vengono salvate sul dispositivo
-            {pendingCount > 0 ? ` (${pendingCount} in attesa)` : ""}.
+            <strong>Modalità offline attiva:</strong> le modifiche vengono salvate nella cache locale di Firestore e sincronizzate automaticamente al ritorno online.
           </span>
         </>
       ) : isSyncing ? (
         <>
           <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
-          <span>
-            Riconnesso: sincronizzazione modifiche in corso... ({pendingCount} rimaste)
-          </span>
+          <span>Riconnesso: sincronizzazione cache locale Firestore in corso...</span>
         </>
       ) : showSyncedSuccess ? (
         <>

@@ -25,15 +25,17 @@ function getLocalDevIps(): string[] {
   }
 }
 
+const envAllowedDevOrigins = (process.env.ALLOWED_DEV_ORIGINS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 const nextConfig: NextConfig = {
-  // output: "standalone", // <-- Disabilitato temporaneamente per permettere i test locali con `npm start`
+  output: process.env.DOCKER_BUILD === "1" ? "standalone" : undefined,
   turbopack: {},
   allowedDevOrigins: [
     ...getLocalDevIps(),
-    "192.168.1.182",
-    "10.31.12.14",
-    "172.20.10.2",
-    "dark-banks-like.loca.lt",
+    ...envAllowedDevOrigins,
   ],
 
   serverExternalPackages: [
@@ -66,6 +68,28 @@ const nextConfig: NextConfig = {
         permanent: false,
       },
     ];
+  },
+
+  webpack(config) {
+    const existingIgnored = config.watchOptions?.ignored;
+    const perfIgnoreGlob = "**/performance-data/**";
+    if (Array.isArray(existingIgnored)) {
+      config.watchOptions = {
+        ...config.watchOptions,
+        ignored: [...existingIgnored, perfIgnoreGlob],
+      };
+    } else if (typeof existingIgnored === "string" && existingIgnored.length > 0) {
+      config.watchOptions = {
+        ...config.watchOptions,
+        ignored: [existingIgnored, perfIgnoreGlob],
+      };
+    } else {
+      config.watchOptions = {
+        ...config.watchOptions,
+        ignored: [perfIgnoreGlob],
+      };
+    }
+    return config;
   },
 };
 

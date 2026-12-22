@@ -6,7 +6,6 @@ import type { ShoppingListItem as ShoppingListItemType } from "@/types/firestore
 import type { Product } from "@/types/firestore/productType";
 import { updateShoppingListItemStatus, deleteShoppingListItem, updateShoppingListItemNote } from "@/lib/firestore/shoppingList";
 import { auth } from "@/lib/firebase";
-import { enqueueOfflineMutation } from "@/lib/offline/indexedDb";
 import { getFoodIcon } from "@/lib/utils/foodIcons";
 import { ShoppingListItemNoteModal } from "@/components/popups/ShoppingListItemNoteModal";
 
@@ -22,32 +21,12 @@ export function ShoppingListItem({ item, product, onItemUpdated }: ShoppingListI
   const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
 
   const handleSaveNote = async (newNote: string) => {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      await enqueueOfflineMutation({
-        type: "UPDATE_SHOPPING_NOTE",
-        pantryId: item.listItemPantryId || "",
-        docId: item.listItemId,
-        payload: { note: newNote },
-        createdAt: Date.now(),
-      });
-    } else {
-      await updateShoppingListItemNote(item.listItemId, newNote);
-    }
+    await updateShoppingListItemNote(item.listItemId, newNote);
     onItemUpdated();
   };
 
   const handleDeleteNote = async () => {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      await enqueueOfflineMutation({
-        type: "UPDATE_SHOPPING_NOTE",
-        pantryId: item.listItemPantryId || "",
-        docId: item.listItemId,
-        payload: { note: null },
-        createdAt: Date.now(),
-      });
-    } else {
-      await updateShoppingListItemNote(item.listItemId, null);
-    }
+    await updateShoppingListItemNote(item.listItemId, null);
     onItemUpdated();
   };
 
@@ -72,17 +51,7 @@ export function ShoppingListItem({ item, product, onItemUpdated }: ShoppingListI
     setIsUpdating(true);
     try {
       const newStatus = isPurchased ? "toBuy" : "purchased";
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        await enqueueOfflineMutation({
-          type: "SET_SHOPPING_STATUS",
-          pantryId: item.listItemPantryId || "",
-          docId: item.listItemId,
-          payload: { status: newStatus, userName: currentMemberName },
-          createdAt: Date.now(),
-        });
-      } else {
-        await updateShoppingListItemStatus(item.listItemId, newStatus, currentMemberName);
-      }
+      await updateShoppingListItemStatus(item.listItemId, newStatus, currentMemberName);
       onItemUpdated();
     } catch (error) {
       console.error("Errore aggiornamento stato:", error);
@@ -98,17 +67,7 @@ export function ShoppingListItem({ item, product, onItemUpdated }: ShoppingListI
     setIsUpdating(true);
     try {
       const newStatus = isReserved ? "toBuy" : "reserved";
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        await enqueueOfflineMutation({
-          type: "SET_SHOPPING_STATUS",
-          pantryId: item.listItemPantryId || "",
-          docId: item.listItemId,
-          payload: { status: newStatus, userName: currentMemberName },
-          createdAt: Date.now(),
-        });
-      } else {
-        await updateShoppingListItemStatus(item.listItemId, newStatus, currentMemberName);
-      }
+      await updateShoppingListItemStatus(item.listItemId, newStatus, currentMemberName);
       onItemUpdated();
     } catch (error) {
       console.error("Errore aggiornamento prenotazione:", error);
@@ -124,19 +83,8 @@ export function ShoppingListItem({ item, product, onItemUpdated }: ShoppingListI
     setIsDeleting(true);
     try {
       const associatedProductId = item.listItemProductId || product?.productId || null;
-
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        await enqueueOfflineMutation({
-          type: "DELETE_SHOPPING_ITEM",
-          pantryId: item.listItemPantryId || "",
-          docId: item.listItemId,
-          payload: { productId: associatedProductId },
-          createdAt: Date.now(),
-        });
-      } else {
-        // Elimina dalla lista spesa e spegne il carrello sul prodotto in dispensa (senza cancellare il prodotto)
-        await deleteShoppingListItem(item.listItemId, associatedProductId, item.listItemPantryId);
-      }
+      // Elimina dalla lista spesa e spegne il carrello sul prodotto in dispensa (senza cancellare il prodotto)
+      await deleteShoppingListItem(item.listItemId, associatedProductId, item.listItemPantryId);
       onItemUpdated();
     } catch (error) {
       console.error("Errore rimozione elemento dalla spesa:", error);

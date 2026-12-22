@@ -18,7 +18,7 @@ import { toggleShareRecipe, deleteRecipe } from "@/lib/firestore/recipes";
 import { auth } from "@/lib/firebase";
 import { MarkdownRenderer } from "@/components/ui/MarkdownRenderer";
 import { findPantryMatch } from "@/lib/utils/ingredientMatcher";
-import { addRawItemToShoppingList } from "@/lib/firestore/shoppingList";
+import { addRawItemsBatchToShoppingList } from "@/lib/firestore/shoppingList";
 import { TraceabilityBadge } from "@/components/memory/TraceabilityBadge";
 
 interface RecipeInlineDetailProps {
@@ -95,11 +95,13 @@ export function RecipeInlineDetail({
       // Invia gli ingredienti non spuntati (o tutti se nessuno è spuntato)
       const listToProcess = missingIngredients.length > 0 ? missingIngredients : recipe.recipeIngredients;
 
-      for (const ing of listToProcess) {
-        await addRawItemToShoppingList(pantryId, ing.name, {
+      await addRawItemsBatchToShoppingList(
+        pantryId,
+        listToProcess.map((ing) => ({
+          name: ing.name,
           unit: ing.quantity || undefined,
-        });
-      }
+        }))
+      );
 
       setCartSuccess(true);
       window.dispatchEvent(new Event("shopping-list-updated"));

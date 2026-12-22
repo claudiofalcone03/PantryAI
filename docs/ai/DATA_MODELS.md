@@ -23,7 +23,9 @@ Cloud Firestore Root
 │
 ├── /products/{productId}                     [Product: Inventory items]
 │
-└── /shoppingListItems/{itemId}               [ShoppingListItem: Shopping list]
+├── /shoppingListItems/{itemId}               [ShoppingListItem: Shopping list]
+│
+└── /mcpTokens/{tokenHash}                    [Server-only SHA-256 MCP token records]
 ```
 
 ---
@@ -41,7 +43,8 @@ export interface UserProfile {
   userProfilePhotoURL?: string;
   userProfilePantryIds?: string[];               // Pantries user belongs to
   userProfileCurrentPantryId?: string | null;    // Currently selected active pantry
-  mcpToken?: string | null;                      // Bearer token for MCP integration
+  mcpToken?: string | null;                      // @deprecated legacy plaintext (migrated to mcpTokens/{tokenHash})
+  mcpTokenPrefix?: string | null;                // Non-sensitive display prefix
   mcpTokenCreatedAt?: Timestamp | null;
   fcmTokens?: string[] | null;                   // FCM device registration tokens
   notificationPreferences?: UserNotificationPreferences;
@@ -83,6 +86,7 @@ export interface Pantry {
   pantryCategories?: string[];                   // Default: Latticini, Carne, Pesce, Frutta, Verdura, Bevande, Dolci, Snack, Pasta, Surgelati, Altro
   pantryCategoryIcons?: Record<string, string>;  // Custom emoji mappings
   pantryMembers?: PantryMember[];                // Member access array
+  pantryMemberIds?: string[];                    // Flat UID array for rules & array-contains queries
 }
 
 export interface PantryMember {
@@ -107,6 +111,7 @@ export interface Product {
   productBarcode?: string | null;
   productOpenedAt?: Timestamp | null;            // When package was unsealed
   productOpenedExpiryAt?: Timestamp | null;      // Computed expiration post-opening
+  isOpened?: boolean | null;                     // Explicit opened flag (reset at qty <= 0)
   shelfLifeDays?: number | null;                 // Expected duration after unsealing
   isFrozen?: boolean | null;                     // In freezer flag
   productFrozenAt?: Timestamp | null;            // Date moved to freezer
@@ -239,13 +244,8 @@ The inventory and shopping list are bidirectionally synchronized:
 
 ---
 
-## 5. Offline Storage: IndexedDB Schema (`PantryAIOfflineDB`)
+## 5. Offline Storage: Firestore Native Persistence
 
-Defined in `lib/offline/indexedDb.ts`:
+PantryAI uses **Firestore `persistentLocalCache`** (single-layer multi-tab IndexedDB cache managed directly by the Firebase SDK). The legacy custom `PantryAIOfflineDB` and `lib/offline/syncManager.ts` have been removed to eliminate split-brain conflicts.
 
-- **Database Name**: `PantryAIOfflineDB`
-- **Version**: `1`
-- **Object Stores**:
-  1. `cachedProducts`: Key path `productId`. Index: `productPantryId`.
-  2. `cachedShoppingItems`: Key path `listItemId`. Index: `listItemPantryId`.
-  3. `mutationsQueue`: Auto-increment integer key `id`. Stores `{ id, type, payload, timestamp }`.
+Date utilities (`lib/domain/dates.ts`) enforce local-noon parsing for `YYYY-MM-DD`, DST-safe `diffCalendarDays`, `addMonthsClamped`, and ISO Thursday-year `getIsoWeekInfo`. Zero-quantity resets use `buildZeroQuantityResetPatch()`.

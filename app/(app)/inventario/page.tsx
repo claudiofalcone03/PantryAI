@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { auth, db } from "@/lib/firebase";
-import { doc, getDoc, Timestamp } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { getProductsByPantry, updateProduct, freezeProduct, unfreezeProduct } from "@/lib/firestore/products";
 import { addProductHistoryLog } from "@/lib/firestore/productHistory";
 import { type Product } from "@/types/firestore/productType";
@@ -37,9 +37,8 @@ import {
   List,
   Camera,
 } from "lucide-react";
-import { getEffectiveExpiryDate } from "@/lib/firestore/pantries";
+import { getEffectiveExpiryDate, classifyConsumptionResolution } from "@/lib/domain/expiry";
 import type { DetectedProductItem } from "@/lib/genkit/types";
-import { saveCachedProducts, getCachedProducts, enqueueOfflineMutation } from "@/lib/offline/indexedDb";
 import { CATEGORY_FALLBACK_EMOJIS } from "@/lib/utils/foodIcons";
 
 export default function InventarioPage() {
@@ -151,34 +150,23 @@ export default function InventarioPage() {
         setPantryCategoryIcons(data.pantryCategoryIcons || {});
       }
 
-      // Caricamento prodotti (con supporto offline-first IndexedDB)
-      try {
-        const fetchProducts = await getProductsByPantry(pantryIdToFetch);
-        setProducts(fetchProducts);
-        setNowTimestamp(Date.now());
-        // Salva in cache IndexedDB per l'uso offline
-        await saveCachedProducts(pantryIdToFetch, fetchProducts);
+      // Caricamento prodotti (offline gestito nativamente da Firestore persistentLocalCache)
+      const fetchProducts = await getProductsByPantry(pantryIdToFetch);
+      setProducts(fetchProducts);
+      setNowTimestamp(Date.now());
 
-        // Auto-assegnazione intelligente delle icone in background per prodotti sprovvisti
-        const hasMissingIcons = fetchProducts.some((p) => !p.productIcon || p.productIcon.trim() === "");
-        if (hasMissingIcons && typeof navigator !== "undefined" && navigator.onLine) {
-          import("@/lib/firestore/products").then(({ autoAssignIconsToPantryProducts }) => {
-            autoAssignIconsToPantryProducts(pantryIdToFetch)
-              .then((updatedCount) => {
-                if (updatedCount > 0) {
-                  getProductsByPantry(pantryIdToFetch).then((updated) => setProducts(updated));
-                }
-              })
-              .catch((e) => console.warn("Auto-assegnazione icone background:", e));
-          });
-        }
-      } catch (prodErr) {
-        console.warn("[PantryAI] Errore rete caricamento prodotti, tentativo da cache offline IndexedDB...", prodErr);
-        const cached = await getCachedProducts(pantryIdToFetch);
-        if (cached && cached.length > 0) {
-          setProducts(cached);
-          setNowTimestamp(Date.now());
-        }
+      // Auto-assegnazione intelligente delle icone in background per prodotti sprovvisti
+      const hasMissingIcons = fetchProducts.some((p) => !p.productIcon || p.productIcon.trim() === "");
+      if (hasMissingIcons && typeof navigator !== "undefined" && navigator.onLine) {
+        import("@/lib/firestore/products").then(({ autoAssignIconsToPantryProducts }) => {
+          autoAssignIconsToPantryProducts(pantryIdToFetch)
+            .then((updatedCount) => {
+              if (updatedCount > 0) {
+                getProductsByPantry(pantryIdToFetch).then((updated) => setProducts(updated));
+              }
+            })
+            .catch((e) => console.warn("Auto-assegnazione icone background:", e));
+        });
       }
     } catch (error) {
       console.error("Errore caricamento inventario:", error);
@@ -251,41 +239,19 @@ export default function InventarioPage() {
     setDecreaseModalProduct(null);
 
     try {
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        await enqueueOfflineMutation({
-          type: "UPDATE_PRODUCT_QTY",
-          pantryId: product.productPantryId || currentPantryId,
-          docId: productId,
-          payload: { quantity: newQty, resolution },
-          createdAt: Date.now(),
+      await updateProduct(productId, { productQuantity: newQty });
+      const finalResolution = classifyConsumptionResolution(product, resolution);
+
+      const targetPantryId = product.productPantryId || currentPantryId;
+      if (targetPantryId) {
+        await addProductHistoryLog(targetPantryId, {
+          productId: productId,
+          productName: product.productName,
+          productCategory: product.productCategory ?? "",
+          carbonFootprint: product.carbonFootprint ?? 0,
+          quantityHistory: 1,
+          resolution: finalResolution,
         });
-      } else {
-        await updateProduct(productId, { productQuantity: newQty });
-
-        let finalResolution: "consumed" | "wasted" | "rescued" = resolution;
-        const eff = getEffectiveExpiryDate(product);
-        if (resolution === "consumed" && eff) {
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-          const expCopy = new Date(eff);
-          expCopy.setHours(0, 0, 0, 0);
-          const diffDays = Math.ceil((expCopy.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-          if (diffDays <= 3) {
-            finalResolution = "rescued";
-          }
-        }
-
-        const targetPantryId = product.productPantryId || currentPantryId;
-        if (targetPantryId) {
-          await addProductHistoryLog(targetPantryId, {
-            productId: productId,
-            productName: product.productName,
-            productCategory: product.productCategory ?? "",
-            carbonFootprint: product.carbonFootprint ?? 0,
-            quantityHistory: 1,
-            resolution: finalResolution,
-          });
-        }
       }
       fetchInventoryData();
     } catch (err) {
@@ -300,27 +266,7 @@ export default function InventarioPage() {
     setFreezeModalProduct(null);
 
     try {
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        const now = new Date();
-        const frozenExpiry = customDate || new Date(now.getFullYear(), now.getMonth() + months, now.getDate());
-        await enqueueOfflineMutation({
-          type: "FREEZE_PRODUCT",
-          pantryId: product.productPantryId || currentPantryId,
-          docId: productId,
-          payload: {
-            frozenAt: now.toISOString(),
-            frozenExpiryAt: frozenExpiry.toISOString(),
-            monthsDuration: months,
-            originalExpiryDateBeforeFreeze:
-              product.originalExpiryDateBeforeFreeze?.toDate?.()?.toISOString?.() ||
-              product.expiryDateProduct?.toDate?.()?.toISOString?.() ||
-              null,
-          },
-          createdAt: Date.now(),
-        });
-      } else {
-        await freezeProduct(productId, months, customDate);
-      }
+      await freezeProduct(productId, months, customDate);
       fetchInventoryData();
     } catch (err) {
       console.error("Errore congelamento prodotto:", err);
@@ -334,40 +280,7 @@ export default function InventarioPage() {
     setFreezeModalProduct(null);
 
     try {
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        if (mode === "consume_soon") {
-          const now = new Date();
-          const openedExpiry = new Date(now.getTime() + hours * 60 * 60 * 1000);
-          await enqueueOfflineMutation({
-            type: "UNFREEZE_PRODUCT",
-            pantryId: product.productPantryId || currentPantryId,
-            docId: productId,
-            payload: {
-              mode: "consume_soon",
-              unfrozenAt: now.toISOString(),
-              openedExpiryAt: openedExpiry.toISOString(),
-              shelfLifeDays: Math.ceil(hours / 24),
-            },
-            createdAt: Date.now(),
-          });
-        } else {
-          await enqueueOfflineMutation({
-            type: "UNFREEZE_PRODUCT",
-            pantryId: product.productPantryId || currentPantryId,
-            docId: productId,
-            payload: {
-              mode: "restore_original",
-              originalExpiryDate:
-                product.originalExpiryDateBeforeFreeze?.toDate?.()?.toISOString?.() ||
-                product.expiryDateProduct?.toDate?.()?.toISOString?.() ||
-                null,
-            },
-            createdAt: Date.now(),
-          });
-        }
-      } else {
-        await unfreezeProduct(productId, mode, hours);
-      }
+      await unfreezeProduct(productId, mode, hours);
       fetchInventoryData();
     } catch (err) {
       console.error("Errore scongelamento prodotto:", err);

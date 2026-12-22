@@ -4,23 +4,30 @@ import {
   doc,
   addDoc,
   updateDoc,
+  getDoc,
   getDocs,
   query,
   orderBy,
-  limit,
+  limitToLast,
   onSnapshot,
   serverTimestamp,
   Timestamp,
   writeBatch,
 } from "firebase/firestore";
-import type { AssistantMessage, ProposedAction, AssistantErrorDetails } from "@/types/assistant/assistantType";
+import type {
+  AssistantMessage,
+  ProposedAction,
+  AssistantErrorDetails,
+} from "@/types/assistant/assistantType";
+
+const BATCH_CHUNK_SIZE = 450;
 
 function getMessagesCollection(userId: string, pantryId: string) {
   return collection(db, "users", userId, "pantryChats", pantryId, "messages");
 }
 
 /**
- * Sottoscrive in tempo reale ai messaggi della chat tra utente e assistente per una determinata dispensa
+ * Sottoscrive in tempo reale agli ultimi 50 messaggi della chat (limitToLast(50)).
  */
 export function subscribeAssistantMessages(
   userId: string,
@@ -33,7 +40,7 @@ export function subscribeAssistantMessages(
   }
 
   const colRef = getMessagesCollection(userId, pantryId);
-  const q = query(colRef, orderBy("createdAt", "asc"), limit(50));
+  const q = query(colRef, orderBy("createdAt", "asc"), limitToLast(50));
 
   return onSnapshot(
     q,
@@ -58,9 +65,6 @@ export function subscribeAssistantMessages(
   );
 }
 
-/**
- * Invia un messaggio utente
- */
 export async function sendUserAssistantMessage(
   userId: string,
   pantryId: string,
@@ -75,9 +79,6 @@ export async function sendUserAssistantMessage(
   return docRef.id;
 }
 
-/**
- * Salva la risposta dell'assistente con le eventuali azioni confermabili e dettagli errore
- */
 export async function saveAssistantReply(
   userId: string,
   pantryId: string,
@@ -86,7 +87,7 @@ export async function saveAssistantReply(
   error?: AssistantErrorDetails
 ): Promise<string> {
   const colRef = getMessagesCollection(userId, pantryId);
-  const data: Record<string, any> = {
+  const data: Record<string, unknown> = {
     role: "assistant",
     content,
     createdAt: serverTimestamp(),
@@ -100,7 +101,7 @@ export async function saveAssistantReply(
 }
 
 /**
- * Aggiorna lo stato di un'azione proposta (es. "applied" o "cancelled")
+ * Aggiorna lo stato di un'azione proposta con lettura puntuale getDoc().
  */
 export async function updateProposedActionStatus(
   userId: string,
@@ -110,11 +111,10 @@ export async function updateProposedActionStatus(
   newStatus: "applied" | "cancelled"
 ): Promise<void> {
   const msgDocRef = doc(db, "users", userId, "pantryChats", pantryId, "messages", messageId);
-  const snapshot = await getDocs(query(getMessagesCollection(userId, pantryId)));
-  const found = snapshot.docs.find((d) => d.id === messageId);
-  if (!found) return;
+  const snap = await getDoc(msgDocRef);
+  if (!snap.exists()) return;
 
-  const currentActions: ProposedAction[] = found.data().proposedActions || [];
+  const currentActions: ProposedAction[] = snap.data().proposedActions || [];
   const updatedActions = currentActions.map((act) =>
     act.id === actionId ? { ...act, status: newStatus } : act
   );
@@ -125,7 +125,7 @@ export async function updateProposedActionStatus(
 }
 
 /**
- * Cancella tutti i messaggi della conversazione corrente per la dispensa
+ * Cancella tutti i messaggi della conversazione corrente in batch chunkati (<=450).
  */
 export async function clearAssistantChat(userId: string, pantryId: string): Promise<void> {
   if (!userId || !pantryId) return;
@@ -133,9 +133,11 @@ export async function clearAssistantChat(userId: string, pantryId: string): Prom
   const snapshot = await getDocs(colRef);
   if (snapshot.empty) return;
 
-  const batch = writeBatch(db);
-  snapshot.docs.forEach((d) => {
-    batch.delete(d.ref);
-  });
-  await batch.commit();
+  for (let i = 0; i < snapshot.docs.length; i += BATCH_CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    for (const d of snapshot.docs.slice(i, i + BATCH_CHUNK_SIZE)) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
+  }
 }

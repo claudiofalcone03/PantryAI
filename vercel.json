@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "check-expirations": {
+      "schedule": "0 8 * * *",
+      "timezone": "Europe/Rome",
+      "path": "/api/cron/check-expirations",
+      "requestMethod": "GET"
+    }
+  }
+}

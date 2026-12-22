@@ -254,18 +254,25 @@ export default function ProfilePage() {
 		setTestPushLoading(true);
 		setTestPushResult(null);
 		try {
+			const idToken = await user.getIdToken();
 			const res = await fetch("/api/notifications/test", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${idToken}`,
+				},
 				body: JSON.stringify({
-					userId: user.uid,
 					title: "Test Notifiche PantryAI",
 					message: "Fantastico! Il tuo dispositivo riceve correttamente gli avvisi della dispensa.",
 				}),
 			});
 			const data = await res.json();
-			if (!res.ok) {
-				throw new Error(data.error || "Errore invio");
+			if (!res.ok || data?.ok === false) {
+				const errMsg =
+					typeof data?.error === "string"
+						? data.error
+						: data?.error?.message || "Errore invio";
+				throw new Error(errMsg);
 			}
 			setTestPushResult({ success: true, msg: "Notifica push di prova inviata con successo!" });
 		} catch (err: any) {

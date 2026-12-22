@@ -1,62 +1,58 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateMcpRequest } from "@/lib/mcp/auth";
 import { MCP_TOOLS, executeMcpTool } from "@/lib/mcp/tools";
+import { listMcpResources, readMcpResource } from "@/lib/mcp/resources";
+import { getMcpPrompt, listMcpPrompts } from "@/lib/mcp/prompts";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Handle CORS preflight
- */
+function mcpCorsHeaders(): Record<string, string> {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  };
+}
+
 export async function OPTIONS() {
   return new NextResponse(null, {
     status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
+    headers: mcpCorsHeaders(),
   });
 }
 
-/**
- * GET Handler per handshake SSE e informazioni server MCP
- */
 export async function GET(req: NextRequest) {
-  const authHeader = req.headers.get("authorization");
-  const user = await authenticateMcpRequest(authHeader);
-
+  const user = await authenticateMcpRequest(req.headers.get("authorization"));
   if (!user) {
     return NextResponse.json(
       {
-        error: "Non autorizzato. Includi l'header 'Authorization: Bearer <il-tuo-token-mcp>' recuperabile dalla pagina Profilo.",
+        error:
+          "Non autorizzato. Includi l'header 'Authorization: Bearer <token-mcp>' generato dalla pagina Strumenti Sviluppatore.",
       },
-      { status: 401 }
+      { status: 401, headers: mcpCorsHeaders() }
     );
   }
 
-  // Risponde con metadati server MCP
-  return NextResponse.json({
-    name: "pantry-ai-mcp",
-    version: "1.0.0",
-    protocolVersion: "2024-11-05",
-    description: "Server MCP remoto ufficiale di PantryAI per Antigravity",
-    user: {
-      email: user.userEmail,
-      name: user.userName,
-      currentPantryId: user.currentPantryId,
-      pantriesCount: user.pantryIds.length,
+  return NextResponse.json(
+    {
+      name: "pantry-ai-mcp",
+      version: "2.0.0",
+      protocolVersion: "2024-11-05",
+      description: "Server MCP remoto canonico di PantryAI",
+      user: {
+        email: user.userEmail,
+        name: user.userName,
+        currentPantryId: user.currentPantryId,
+        pantriesCount: user.pantryIds.length,
+      },
+      toolsCount: MCP_TOOLS.length,
     },
-    toolsCount: MCP_TOOLS.length,
-  });
+    { headers: mcpCorsHeaders() }
+  );
 }
 
-/**
- * POST Handler per protocollo MCP JSON-RPC 2.0 (Streamable HTTP / JSON-RPC)
- */
 export async function POST(req: NextRequest) {
-  const authHeader = req.headers.get("authorization");
-  const user = await authenticateMcpRequest(authHeader);
-
+  const user = await authenticateMcpRequest(req.headers.get("authorization"));
   if (!user) {
     return NextResponse.json(
       {
@@ -67,7 +63,7 @@ export async function POST(req: NextRequest) {
         },
         id: null,
       },
-      { status: 401 }
+      { status: 401, headers: mcpCorsHeaders() }
     );
   }
 
@@ -81,33 +77,32 @@ export async function POST(req: NextRequest) {
         error: { code: -32700, message: "Parse error: JSON non valido" },
         id: null,
       },
-      { status: 400 }
+      { status: 400, headers: mcpCorsHeaders() }
     );
   }
 
-  const { jsonrpc, id, method, params } = body;
+  const { id, method, params } = body || {};
 
-  // Risposta standard JSON-RPC
-  const sendResult = (result: any) =>
-    NextResponse.json({
-      jsonrpc: "2.0",
-      id: id ?? null,
-      result,
-    });
+  // Tutte le notifiche JSON-RPC senza id ricevono 204
+  if (id === undefined && typeof method === "string" && method.startsWith("notifications/")) {
+    return new NextResponse(null, { status: 204, headers: mcpCorsHeaders() });
+  }
+
+  const sendResult = (result: unknown) =>
+    NextResponse.json(
+      { jsonrpc: "2.0", id: id ?? null, result },
+      { headers: mcpCorsHeaders() }
+    );
 
   const sendError = (code: number, message: string) =>
-    NextResponse.json({
-      jsonrpc: "2.0",
-      id: id ?? null,
-      error: { code, message },
-    });
+    NextResponse.json(
+      { jsonrpc: "2.0", id: id ?? null, error: { code, message } },
+      { headers: mcpCorsHeaders() }
+    );
 
   try {
     switch (method) {
-      // ---------------------------------------------------------
-      // INIZIALIZZAZIONE MCP
-      // ---------------------------------------------------------
-      case "initialize": {
+      case "initialize":
         return sendResult({
           protocolVersion: "2024-11-05",
           capabilities: {
@@ -117,102 +112,65 @@ export async function POST(req: NextRequest) {
           },
           serverInfo: {
             name: "pantry-ai-mcp",
-            version: "1.0.0",
+            version: "2.0.0",
           },
           instructions:
             `Benvenuto nel server MCP di PantryAI per ${user.userName || user.userEmail}. ` +
-            `Dispensa attiva corrente: ${user.currentPantryId}. ` +
-            "Puoi gestire scorte, aggiungere e togliere cibi, consultare la spesa, generare ricette salva-dispensa e tracciare lo spreco.",
+            `Dispensa attiva corrente: ${user.currentPantryId}.`,
         });
-      }
 
-      // Notifica di completamento handshake
-      case "notifications/initialized": {
-        return new NextResponse(null, { status: 204 });
-      }
-
-      // Ping liveness
-      case "ping": {
+      case "ping":
         return sendResult({});
-      }
 
-      // ---------------------------------------------------------
-      // TOOLS LIST
-      // ---------------------------------------------------------
-      case "tools/list": {
-        return sendResult({
-          tools: MCP_TOOLS,
-        });
-      }
+      case "tools/list":
+        return sendResult({ tools: MCP_TOOLS });
 
-      // ---------------------------------------------------------
-      // TOOLS CALL
-      // ---------------------------------------------------------
       case "tools/call": {
         const toolName = params?.name;
         const toolArgs = params?.arguments || {};
-
-        if (!toolName) {
+        if (!toolName || typeof toolName !== "string") {
           return sendError(-32602, "Parametro 'name' del tool obbligatorio");
         }
 
         const output = await executeMcpTool(toolName, toolArgs, user);
-
         return sendResult({
-          content: [
-            {
-              type: "text",
-              text: output.text,
-            },
-          ],
+          ...(output.isError ? { isError: true } : {}),
+          content: [{ type: "text", text: output.text }],
         });
       }
 
-      // ---------------------------------------------------------
-      // PROMPTS LIST
-      // ---------------------------------------------------------
-      case "prompts/list": {
-        return sendResult({
-          prompts: [
-            {
-              name: "pantry_audit",
-              description: "Esegue un'ispezione approfondita della dispensa, evidenziando cibi aperti, scadenze e suggerendo un piano d'azione anti-spreco.",
-            },
-            {
-              name: "meal_plan_from_pantry",
-              description: "Pianifica i pasti dei prossimi giorni massimizzando l'impiego delle scorte attuali e riducendo gli sprechi.",
-            },
-          ],
-        });
+      case "resources/list":
+        return sendResult(listMcpResources());
+
+      case "resources/read": {
+        const uri = params?.uri;
+        if (!uri || typeof uri !== "string") {
+          return sendError(-32602, "Parametro 'uri' obbligatorio");
+        }
+        const resource = await readMcpResource(uri, user);
+        return sendResult(resource);
       }
 
-      // ---------------------------------------------------------
-      // RESOURCES LIST
-      // ---------------------------------------------------------
-      case "resources/list": {
-        return sendResult({
-          resources: [
-            {
-              uri: "pantry://current/inventory",
-              name: "Inventario Dispensa Attuale",
-              mimeType: "application/json",
-              description: "Stato in tempo reale degli alimenti nella dispensa attiva",
-            },
-            {
-              uri: "pantry://current/shopping-list",
-              name: "Lista della Spesa Attuale",
-              mimeType: "application/json",
-              description: "Elenco articoli da acquistare per la dispensa attiva",
-            },
-          ],
-        });
+      case "prompts/list":
+        return sendResult(listMcpPrompts());
+
+      case "prompts/get": {
+        const name = params?.name;
+        if (!name || typeof name !== "string") {
+          return sendError(-32602, "Parametro 'name' obbligatorio");
+        }
+        const prompt = await getMcpPrompt(name, params?.arguments, user);
+        return sendResult(prompt);
       }
 
       default:
-        return sendError(-32601, `Metodo '${method}' non supportato`);
+        return sendError(-32601, `Metodo '${String(method)}' non supportato`);
     }
-  } catch (error: any) {
-    console.error(`[MCP Tool Error] Metodo ${method} fallito:`, error);
-    return sendError(-32000, error.message || "Errore interno durante l'esecuzione del tool MCP");
+  } catch (error: unknown) {
+    console.error(`[MCP Error] Metodo ${String(method)} fallito:`, error);
+    return sendError(
+      -32000,
+      error instanceof Error ? error.message : "Errore interno durante l'esecuzione MCP"
+    );
   }
 }

@@ -3,11 +3,10 @@
 import React, { useState } from "react";
 import { ShoppingCart, Minus, Plus, Clock, PackageOpen, Snowflake } from "lucide-react";
 import type { Product } from "@/types/firestore/productType";
-import { updateProduct } from "@/lib/firestore/products";
+import { updateProduct, openProduct } from "@/lib/firestore/products";
 import { addProductToShoppingList, removeProductFromShoppingList } from "@/lib/firestore/shoppingList";
-import { Timestamp } from "firebase/firestore";
-import { getEffectiveExpiryDate } from "@/lib/firestore/pantries";
-import { enqueueOfflineMutation } from "@/lib/offline/indexedDb";
+import { getEffectiveExpiryDate } from "@/lib/domain/expiry";
+import { diffCalendarDays } from "@/lib/domain/dates";
 import { getFoodIcon } from "@/lib/utils/foodIcons";
 
 interface ProductListItemProps {
@@ -44,17 +43,7 @@ export const ProductListItem = React.memo(function ProductListItem({
 
     setIsUpdating(true);
     try {
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        await enqueueOfflineMutation({
-          type: "UPDATE_PRODUCT_QTY",
-          pantryId: product.productPantryId || "",
-          docId: product.productId,
-          payload: { quantity: newQuantity },
-          createdAt: Date.now(),
-        });
-      } else {
-        await updateProduct(product.productId, { productQuantity: newQuantity });
-      }
+      await updateProduct(product.productId, { productQuantity: newQuantity });
       onProductUpdated?.();
     } catch (error) {
       console.error("Errore aggiornamento quantità:", error);
@@ -90,33 +79,7 @@ export const ProductListItem = React.memo(function ProductListItem({
 
     setIsOpening(true);
     try {
-      const openedAt = new Date();
-      const shelfLife = product.shelfLifeDays || 0;
-      const expiryDate = new Date();
-      expiryDate.setDate(openedAt.getDate() + shelfLife);
-
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        await enqueueOfflineMutation({
-          type: "OPEN_PRODUCT",
-          pantryId: product.productPantryId || "",
-          docId: product.productId,
-          payload: {
-            openedAt: openedAt.toISOString(),
-            openedExpiryAt: expiryDate.toISOString(),
-            shelfLifeDays: shelfLife,
-          },
-          createdAt: Date.now(),
-        });
-      } else {
-        const openedAtTimestamp = Timestamp.fromDate(openedAt);
-        const expiryDateTimestamp = Timestamp.fromDate(expiryDate);
-
-        await updateProduct(product.productId, {
-          productOpenedAt: openedAtTimestamp,
-          productOpenedExpiryAt: expiryDateTimestamp,
-        });
-      }
-
+      await openProduct(product.productId, product.shelfLifeDays || undefined);
       onProductUpdated?.();
     } catch (error) {
       console.error("Errore durante l'apertura del prodotto:", error);
@@ -135,14 +98,7 @@ export const ProductListItem = React.memo(function ProductListItem({
   const effectiveExpiryDate = getEffectiveExpiryDate(product);
 
   if (effectiveExpiryDate) {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const expCopy = new Date(effectiveExpiryDate);
-    expCopy.setHours(0, 0, 0, 0);
-
-    const diffTime = expCopy.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    const diffDays = diffCalendarDays(effectiveExpiryDate, new Date());
 
     if (diffDays < 0) {
       statusColor = "bg-red-500"; // Scaduto
@@ -150,7 +106,7 @@ export const ProductListItem = React.memo(function ProductListItem({
       statusColor = "bg-yellow-500"; // In scadenza
     }
 
-    formattedDate = expCopy.toLocaleDateString("it-IT", {
+    formattedDate = effectiveExpiryDate.toLocaleDateString("it-IT", {
       day: "2-digit",
       month: "2-digit",
       year: "numeric",

@@ -23,8 +23,8 @@ messaging.onBackgroundMessage((payload) => {
   const notificationTitle = payload.notification?.title || payload.data?.title || "PantryAI";
   const notificationOptions = {
     body: payload.notification?.body || payload.data?.body || "Hai una notifica per la tua dispensa.",
-    icon: "/icons/icon-192x192.png",
-    badge: "/icons/icon-192x192.png",
+    icon: "/icon-192x192.png",
+    badge: "/icon-192x192.png",
     data: {
       url: payload.data?.url || "/inventario",
     },

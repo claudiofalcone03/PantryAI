@@ -9,3 +9,8 @@ README.md
 .env.development.local
 .env.test.local
 .env.production.local
+brag-output
+.agents
+performance-data
+docs
+tests

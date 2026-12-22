@@ -1,15 +1,21 @@
 /**
  * Gemini Live Multimodal WebSocket Client
- * Gestisce la sessione audio streaming bidirezionale a bassa latenza con Google AI Studio.
- * Supporta Full-Duplex con Echo Guard acustico, Barge-in istantaneo, Muto hardware/software
- * e Trascrizione vocale continua in tempo reale (streaming interim results).
+ * Connessione esclusivamente tramite Ephemeral Token (wsUrl BidiGenerateContentConstrained).
+ * Zero chiave API master lato client.
  */
 
 export interface LiveClientCallbacks {
-  onStatusChange?: (status: "disconnected" | "connecting" | "connected" | "speaking" | "listening") => void;
+  onStatusChange?: (
+    status: "disconnected" | "connecting" | "connected" | "speaking" | "listening"
+  ) => void;
   onTranscript?: (transcript: string, speaker: "user" | "chef", isInterim?: boolean) => void;
   onError?: (error: string) => void;
-  onAudioLevel?: (level: number) => void; // Per animazioni onde sonore (0.0 - 1.0)
+  onAudioLevel?: (level: number) => void;
+}
+
+export interface LiveClientConfig {
+  wsUrl?: string;
+  model?: string;
 }
 
 interface SpeechRecognitionResultItem {
@@ -52,7 +58,7 @@ type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
 
 export class GeminiLiveClient {
   private ws: WebSocket | null = null;
-  private apiKey: string;
+  private wsUrl: string;
   private model: string;
   private callbacks: LiveClientCallbacks;
 
@@ -62,50 +68,95 @@ export class GeminiLiveClient {
   private silenceGain: GainNode | null = null;
   private scriptProcessor: ScriptProcessorNode | null = null;
   private speechRec: SpeechRecognitionInstance | null = null;
-  // Riproduzione Audio Web Audio Timeline & Barge-in immediato (come Google Gemini)
+  private speechRecRestartTimer: ReturnType<typeof setTimeout> | null = null;
+  private speechRecConsecutiveErrors = 0;
+
   private activeSources: AudioBufferSourceNode[] = [];
   private isPlayingOutput = false;
   private nextPlayTime = 0;
   private isMuted = false;
-  private status: "disconnected" | "connecting" | "connected" | "speaking" | "listening" = "disconnected";
-
-  // Flag per scartare i restanti pacchetti del turno interrotto
+  private isConnecting = false;
+  private serverTurnActive = false;
   private isInterruptedCurrentTurn = false;
   private loudSpeechFrames = 0;
   private lastPlaybackEndTime = 0;
 
-  // Echo Guard acustico per evitare che la voce dello Chef venga ritrascritta come utente
+  private status: "disconnected" | "connecting" | "connected" | "speaking" | "listening" =
+    "disconnected";
+
   private chefSpokenUtterances: { text: string; timestamp: number }[] = [];
 
-  constructor(apiKey: string, model = "gemini-3.8-live", callbacks: LiveClientCallbacks = {}) {
-    this.apiKey = apiKey;
-    this.model = model.startsWith("models/") ? model : `models/${model}`;
+  constructor(config: LiveClientConfig = {}, callbacks: LiveClientCallbacks = {}) {
+    this.wsUrl = config.wsUrl || "";
+    const modelName = config.model || "gemini-3.8-live";
+    this.model = modelName.startsWith("models/") ? modelName : `models/${modelName}`;
     this.callbacks = callbacks;
   }
 
-  private updateStatus(newStatus: "disconnected" | "connecting" | "connected" | "speaking" | "listening") {
+  private updateStatus(
+    newStatus: "disconnected" | "connecting" | "connected" | "speaking" | "listening"
+  ) {
+    if (this.status === newStatus) return;
     this.status = newStatus;
     this.callbacks.onStatusChange?.(newStatus);
   }
 
-  public async connect(systemContext = "") {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
-
-    this.updateStatus("connecting");
-
+  /**
+   * Sblocca AudioContext in modo sincrono dentro il gesture handler utente (richiesto da iOS Safari)
+   * prima di qualsiasi chiamata await.
+   */
+  public primeAudio(): void {
+    if (typeof window === "undefined") return;
     try {
-      // Inizializza AudioContext
       const AudioContextClass =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.audioCtx = new AudioContextClass();
+      if (!AudioContextClass) return;
+
+      if (!this.audioCtx || this.audioCtx.state === "closed") {
+        this.audioCtx = new AudioContextClass();
+      }
       if (this.audioCtx.state === "suspended") {
-        await this.audioCtx.resume();
+        this.audioCtx.resume().catch(() => {});
+      }
+    } catch (err) {
+      console.warn("[GeminiLiveClient] Avviso primeAudio:", err);
+    }
+  }
+
+  public async connect(systemContext = "", connection?: { wsUrl: string; model?: string }) {
+    if (this.isConnecting) return;
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+
+    if (connection?.wsUrl) {
+      this.wsUrl = connection.wsUrl;
+    }
+    if (connection?.model) {
+      this.model = connection.model.startsWith("models/")
+        ? connection.model
+        : `models/${connection.model}`;
+    }
+
+    if (!this.wsUrl) {
+      this.callbacks.onError?.("URL WebSocket effimero non disponibile.");
+      this.updateStatus("disconnected");
+      return;
+    }
+
+    this.isConnecting = true;
+    this.updateStatus("connecting");
+
+    try {
+      this.primeAudio();
+      if (this.audioCtx && this.audioCtx.state === "suspended") {
+        await this.audioCtx.resume().catch(() => {});
       }
 
-      // Richiesta microfono utente con cancellazione eco hardware attiva
       this.micStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
@@ -116,31 +167,31 @@ export class GeminiLiveClient {
         },
       });
 
-      // WebSocket URL v1beta ufficiale
-      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${this.apiKey}`;
-      this.ws = new WebSocket(wsUrl);
+      const ws = new WebSocket(this.wsUrl);
+      this.ws = ws;
 
-      this.ws.onopen = () => {
+      ws.onopen = () => {
+        this.isConnecting = false;
         this.sendSetupMessage(systemContext);
         this.updateStatus("connected");
       };
 
-      this.ws.onmessage = (event) => {
+      ws.onmessage = (event) => {
         this.handleServerMessage(event.data);
       };
 
-      this.ws.onerror = (err) => {
+      ws.onerror = (err) => {
         console.error("Gemini Live WebSocket Error:", err);
         this.callbacks.onError?.("Errore di connessione con lo Chef Vocale Live.");
         this.disconnect();
       };
 
-      this.ws.onclose = (event) => {
+      ws.onclose = (event) => {
         if (event.code !== 1000) {
           const reason =
             event.reason ||
             (event.code === 1008
-              ? "API Key non abilitata al WebSocket Multimodal Live (serve chiave Google AI Studio)."
+              ? "Token effimero scaduto o non autorizzato per la sessione Multimodal Live."
               : "Connessione Live terminata dal server.");
           this.callbacks.onError?.(reason);
         }
@@ -150,6 +201,8 @@ export class GeminiLiveClient {
       console.error("Errore inizializzazione Gemini Live:", err);
       this.callbacks.onError?.(err instanceof Error ? err.message : "Errore avvio audio.");
       this.disconnect();
+    } finally {
+      this.isConnecting = false;
     }
   }
 
@@ -176,7 +229,7 @@ export class GeminiLiveClient {
           speechConfig: {
             voiceConfig: {
               prebuiltVoiceConfig: {
-                voiceName: "Aoede", // Voce calma, calda, rilassata e naturale (elimina la parlata troppo veloce)
+                voiceName: "Aoede",
               },
             },
           },
@@ -228,50 +281,40 @@ export class GeminiLiveClient {
         const inputData = e.inputBuffer.getChannelData(0);
         const inputSampleRate = this.audioCtx?.sampleRate || 44100;
 
-        // Calcola livello audio RMS per le onde grafiche
         let sum = 0;
         for (let i = 0; i < inputData.length; i++) {
-          sum += inputData[i] * inputData[i];
+          sum += inputData[i]! * inputData[i]!;
         }
         const rms = Math.sqrt(sum / inputData.length);
         const level = Math.min(1.0, rms * 5.0);
         this.callbacks.onAudioLevel?.(level);
 
-        // SE LO CHEF STA PARLANDO DAGLI ALTOPARLANTI:
         if (this.isPlayingOutput || this.status === "speaking") {
-          // INTERRUZIONE ISTANTANEA (BARGE-IN COME SU GOOGLE GEMINI):
-          // Appena l'utente inizia a parlare al microfono, l'energia RMS sale sopra il rumore di fondo delle casse.
-          // Soglia 0.22 reattiva: al primo fonema o parola pronunciata dall'utente, blocca IMMEDIATAMENTE lo Chef!
           if (level > 0.22) {
             this.loudSpeechFrames++;
             if (this.loudSpeechFrames >= 2) {
-              console.log("Audio VAD: voce utente rilevata, blocco immediato dello Chef (Barge-in come Gemini)!");
               this.triggerBargeIn();
               this.loudSpeechFrames = 0;
             }
           } else {
             this.loudSpeechFrames = 0;
           }
-
-          // Protezione anti-eco: non inviare l'audio dello Chef a Gemini per evitare riverbero/eco acustico
           return;
         }
 
         this.loudSpeechFrames = 0;
 
-        // Downsampling a 16000Hz PCM Int16
         const pcm16 = this.downsampleTo16kHz(inputData, inputSampleRate);
         if (pcm16.length === 0) return;
 
         const base64Audio = this.arrayBufferToBase64(pcm16.buffer);
+        // Nuovo formato realtimeInput.audio (sostituisce mediaChunks deprecato)
         const audioMsg = {
           realtimeInput: {
-            mediaChunks: [
-              {
-                mimeType: "audio/pcm;rate=16000",
-                data: base64Audio,
-              },
-            ],
+            audio: {
+              mimeType: "audio/pcm;rate=16000",
+              data: base64Audio,
+            },
           },
         };
 
@@ -286,7 +329,6 @@ export class GeminiLiveClient {
     }
   }
 
-  // Registra frasi pronunciate dallo Chef per il filtro eco acustico
   private recordChefUtterance(text: string) {
     const clean = text
       .toLowerCase()
@@ -294,18 +336,17 @@ export class GeminiLiveClient {
       .trim();
     if (!clean) return;
 
-    this.chefSpokenUtterances.push({
-      text: clean,
-      timestamp: Date.now(),
-    });
+    this.chefSpokenUtterances.push({ text: clean, timestamp: Date.now() });
 
     const cutoff = Date.now() - 8000;
-    while (this.chefSpokenUtterances.length > 0 && this.chefSpokenUtterances[0].timestamp < cutoff) {
+    while (
+      this.chefSpokenUtterances.length > 0 &&
+      this.chefSpokenUtterances[0]!.timestamp < cutoff
+    ) {
       this.chefSpokenUtterances.shift();
     }
   }
 
-  // Riconosce parole o comandi in italiano con cui l'utente interrompe l'assistente (Barge-in vocale)
   private isInterruptCommand(text: string): boolean {
     const clean = text
       .toLowerCase()
@@ -314,7 +355,6 @@ export class GeminiLiveClient {
     if (!clean) return false;
 
     const words = clean.split(/\s+/);
-
     const interruptKeywords = [
       "stop",
       "basta",
@@ -346,11 +386,9 @@ export class GeminiLiveClient {
         return true;
       }
     }
-
     return false;
   }
 
-  // Verifica se il testo rilevato dal microfono corrisponde alla voce emessa dagli altoparlanti
   private isAcousticEcho(candidateText: string): boolean {
     const cleanCandidate = candidateText
       .toLowerCase()
@@ -358,7 +396,6 @@ export class GeminiLiveClient {
       .trim();
     if (!cleanCandidate) return true;
 
-    // Parole tipiche di interruzione/barge-in non devono mai essere scartate come eco
     if (this.isInterruptCommand(cleanCandidate)) {
       return false;
     }
@@ -382,24 +419,44 @@ export class GeminiLiveClient {
     return false;
   }
 
+  private isMobileBrowser(): boolean {
+    if (typeof navigator === "undefined") return false;
+    return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  }
+
+  private clearSpeechRecTimer() {
+    if (this.speechRecRestartTimer) {
+      clearTimeout(this.speechRecRestartTimer);
+      this.speechRecRestartTimer = null;
+    }
+  }
+
   private startSpeechRecognition() {
     if (typeof window === "undefined") return;
-    const SpeechRecognitionClass =
-      (window as unknown as { SpeechRecognition?: SpeechRecognitionConstructor; webkitSpeechRecognition?: SpeechRecognitionConstructor }).SpeechRecognition ||
-      (window as unknown as { SpeechRecognition?: SpeechRecognitionConstructor; webkitSpeechRecognition?: SpeechRecognitionConstructor }).webkitSpeechRecognition;
+    // Su iOS/mobile SpeechRecognition confligge con getUserMedia / WebAudio
+    if (this.isMobileBrowser()) return;
 
-    if (!SpeechRecognitionClass) {
-      console.log("SpeechRecognition Web API non disponibile, uso solo Gemini Multimodal Live Audio.");
+    const w = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionConstructor;
+      webkitSpeechRecognition?: SpeechRecognitionConstructor;
+    };
+    const SpeechRecognitionClass = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechRecognitionClass) return;
+
+    if (this.speechRecConsecutiveErrors >= 3) {
       return;
     }
+
+    this.clearSpeechRecTimer();
 
     try {
       const recognition = new SpeechRecognitionClass();
       recognition.continuous = true;
-      recognition.interimResults = true; // TRASCRIZIONE CONTINUA IN TEMPO REALE
+      recognition.interimResults = true;
       recognition.lang = "it-IT";
 
       recognition.onresult = (event: SpeechRecognitionEventLike) => {
+        this.speechRecConsecutiveErrors = 0;
         if (this.isMuted) return;
 
         let interimTranscript = "";
@@ -407,8 +464,8 @@ export class GeminiLiveClient {
 
         for (let i = event.resultIndex; i < event.results.length; ++i) {
           const res = event.results[i];
-          const text = res[0]?.transcript || "";
-          if (res.isFinal) {
+          const text = res?.[0]?.transcript || "";
+          if (res?.isFinal) {
             finalTranscript += text;
           } else {
             interimTranscript += text;
@@ -421,54 +478,72 @@ export class GeminiLiveClient {
 
         if (!activeText) return;
 
-        // 1. SE LO CHEF STA PARLANDO:
-        // Se viene intercettata qualsiasi voce/parola dell'utente, blocca IMMEDIATAMENTE lo Chef!
-        if (this.isPlayingOutput || this.status === "speaking") {
-          console.log("SpeechRecognition: rilevata voce utente durante la riproduzione, blocco dello Chef:", activeText);
-          this.triggerBargeIn();
-          // Scarta categoricamente la trascrizione mentre lo Chef parla per non duplicare l'audio delle casse
+        // Echo guard prima di triggerare barge-in o emettere trascrizione
+        if (this.isAcousticEcho(activeText)) {
           return;
         }
 
-        // 2. FINESTRA DI SOPPRESSIONE CODA ACUSTICA (post-riproduzione):
-        // Scarta eventuali frammenti di sillabe finali dello Chef che Web Speech API emette con leggero ritardo (350ms)
+        if (this.isPlayingOutput || this.status === "speaking") {
+          this.triggerBargeIn();
+          return;
+        }
+
         const timeSincePlayback = Date.now() - this.lastPlaybackEndTime;
         if (this.lastPlaybackEndTime > 0 && timeSincePlayback < 350) {
-          console.log("Scartato residuo audio altoparlante post-riproduzione:", activeText);
           return;
         }
 
-        // 3. QUANDO LO CHEF NON PARLA (sta parlando l'utente reale a voce):
-        // Trascrizione continua man mano che l'utente parla (interim)
         if (candidateInterim) {
           this.callbacks.onTranscript?.(candidateInterim, "user", true);
         }
-
-        // Trascrizione consolidata quando l'utente finisce la frase (final)
         if (candidateFinal) {
           this.callbacks.onTranscript?.(candidateFinal, "user", false);
-          // NOTA: Niente fallback turn testuale via WebSocket!
-          // Gemini Live riceve e comprende direttamente l'audio PCM streaming a 16kHz via onaudioprocess.
         }
       };
 
       recognition.onerror = (e: SpeechRecognitionErrorEventLike) => {
         if (e.error !== "no-speech" && e.error !== "aborted") {
-          console.warn("SpeechRecognition warning:", e.error);
+          this.speechRecConsecutiveErrors++;
+          console.warn(
+            `SpeechRecognition warning (${this.speechRecConsecutiveErrors}/3):`,
+            e.error
+          );
         }
       };
 
       recognition.onend = () => {
-        if (this.status !== "disconnected" && !this.isMuted && this.ws?.readyState === WebSocket.OPEN) {
-          try {
-            recognition.start();
-          } catch {}
+        if (
+          this.status === "disconnected" ||
+          this.isMuted ||
+          this.ws?.readyState !== WebSocket.OPEN ||
+          this.speechRecConsecutiveErrors >= 3
+        ) {
+          return;
         }
+
+        // Backoff esponenziale per evitare loop serrati su errori browser
+        const delayMs = Math.min(4000, 300 * Math.pow(2, this.speechRecConsecutiveErrors));
+        this.clearSpeechRecTimer();
+        this.speechRecRestartTimer = setTimeout(() => {
+          if (
+            this.status !== "disconnected" &&
+            !this.isMuted &&
+            this.ws?.readyState === WebSocket.OPEN &&
+            this.speechRec === recognition
+          ) {
+            try {
+              recognition.start();
+            } catch {
+              this.speechRecConsecutiveErrors++;
+            }
+          }
+        }, delayMs);
       };
 
       recognition.start();
       this.speechRec = recognition;
     } catch (e) {
+      this.speechRecConsecutiveErrors++;
       console.warn("Impossibile avviare SpeechRecognition locale:", e);
     }
   }
@@ -488,30 +563,40 @@ export class GeminiLiveClient {
     try {
       const msg = JSON.parse(rawText);
 
-      // Risposta di setup completato da Google AI Studio
+      // Gestione chiusura programmata dal server (goAway)
+      if (msg.goAway) {
+        this.callbacks.onError?.(
+          "La sessione vocale Live sta per scadere. Riavvia la conversazione per continuare."
+        );
+        this.disconnect();
+        return;
+      }
+
       if (msg.setupComplete) {
-        console.log("Sessione Gemini Live stabilita con successo!");
         this.updateStatus("listening");
         await this.startMicrophoneCapture();
         this.startSpeechRecognition();
         return;
       }
 
-      // BARGE-IN DA GOOGLE LIVE
       if (msg.serverContent?.interrupted) {
-        console.log("Interruzione vocale rilevata dal server Gemini (Barge-in).");
+        this.serverTurnActive = false;
         this.triggerBargeIn();
+        return;
       }
 
-      // Se questo turno è stato interrotto dall'utente, scarta tutti i successivi chunk audio di questo turno!
+      if (msg.serverContent?.modelTurn) {
+        this.serverTurnActive = true;
+      }
+
       if (this.isInterruptedCurrentTurn) {
         if (msg.serverContent?.turnComplete) {
           this.isInterruptedCurrentTurn = false;
+          this.serverTurnActive = false;
         }
         return;
       }
 
-      // Trascrizione testo dello Chef da outputTranscription
       const outputText =
         msg.serverContent?.outputTranscription?.text ||
         msg.serverContent?.outputAudioTranscription?.text;
@@ -520,7 +605,6 @@ export class GeminiLiveClient {
         this.callbacks.onTranscript?.(outputText, "chef", false);
       }
 
-      // Trascrizione testo dell'utente da inputTranscription (se fornita dal server)
       const inputText =
         msg.serverContent?.inputTranscription?.text ||
         msg.serverContent?.inputAudioTranscription?.text;
@@ -529,15 +613,12 @@ export class GeminiLiveClient {
       }
 
       if (msg.serverContent?.modelTurn?.parts) {
-
         for (const part of msg.serverContent.modelTurn.parts) {
-          // Trascrizione testo di fallback se non già ricevuta da outputTranscription
           if (part.text && !outputText) {
             this.recordChefUtterance(part.text);
             this.callbacks.onTranscript?.(part.text, "chef", false);
           }
 
-          // Chunks Audio PCM 24000Hz
           if (part.inlineData?.data) {
             if (this.isInterruptedCurrentTurn) return;
             this.updateStatus("speaking");
@@ -549,6 +630,7 @@ export class GeminiLiveClient {
       }
 
       if (msg.serverContent?.turnComplete) {
+        this.serverTurnActive = false;
         this.isInterruptedCurrentTurn = false;
         if (!this.isPlayingOutput) {
           this.updateStatus("listening");
@@ -577,7 +659,6 @@ export class GeminiLiveClient {
     source.connect(this.audioCtx.destination);
 
     const currentTime = this.audioCtx.currentTime;
-    // Jitter buffer di 30ms per garantire continuità naturale senza gap o accelerazioni improvvise
     const startTime = Math.max(currentTime + 0.03, this.nextPlayTime);
     source.start(startTime);
     this.nextPlayTime = startTime + audioBuffer.duration;
@@ -593,29 +674,43 @@ export class GeminiLiveClient {
         this.isPlayingOutput = false;
         this.nextPlayTime = 0;
         this.lastPlaybackEndTime = Date.now();
-        this.updateStatus("listening");
+        if (this.status !== "disconnected") {
+          this.updateStatus("listening");
+        }
       }
     };
   }
 
-  // Interruzione immediata dello Chef (Barge-in / Stop istantaneo come su Google Gemini)
-  public triggerBargeIn() {
-    this.isInterruptedCurrentTurn = true;
+  private stopPlaybackNodes() {
     for (const src of this.activeSources) {
       try {
+        // Azzera onended prima di stop() per evitare race di transizione stato
+        src.onended = null;
         src.stop();
         src.disconnect();
-      } catch {}
+      } catch {
+        // Nodo già terminato o disconnesso
+      }
     }
     this.activeSources = [];
     this.isPlayingOutput = false;
     this.nextPlayTime = 0;
-    this.loudSpeechFrames = 0;
-    this.lastPlaybackEndTime = 0; // Permette l'acquisizione immediata della voce dell'utente post-barge-in
-    this.updateStatus("listening");
   }
 
-  // Alias retrocompatibile
+  public triggerBargeIn() {
+    // Imposta il flag di interruzione SOLO se il server ha davvero un turno attivo
+    // (evita mutismo permanente quando si interrompe a coda turno già concluso)
+    if (this.serverTurnActive) {
+      this.isInterruptedCurrentTurn = true;
+    }
+    this.stopPlaybackNodes();
+    this.loudSpeechFrames = 0;
+    this.lastPlaybackEndTime = 0;
+    if (this.status !== "disconnected") {
+      this.updateStatus("listening");
+    }
+  }
+
   public stopCurrentAudioPlayback() {
     this.triggerBargeIn();
   }
@@ -630,16 +725,15 @@ export class GeminiLiveClient {
     }
 
     if (muted) {
+      this.clearSpeechRecTimer();
       if (this.speechRec) {
         try {
           this.speechRec.abort();
         } catch {}
       }
       this.callbacks.onAudioLevel?.(0);
-    } else {
-      if (this.status !== "disconnected") {
-        this.startSpeechRecognition();
-      }
+    } else if (this.status !== "disconnected") {
+      this.startSpeechRecognition();
     }
   }
 
@@ -652,22 +746,30 @@ export class GeminiLiveClient {
   }
 
   public disconnect() {
-    this.updateStatus("disconnected");
-
-    this.triggerBargeIn();
+    this.isConnecting = false;
+    this.serverTurnActive = false;
+    this.isInterruptedCurrentTurn = false;
+    this.clearSpeechRecTimer();
+    this.stopPlaybackNodes();
 
     if (this.speechRec) {
       try {
+        this.speechRec.onend = null;
+        this.speechRec.onerror = null;
+        this.speechRec.onresult = null;
         this.speechRec.abort();
       } catch {}
       this.speechRec = null;
     }
 
     if (this.ws) {
+      this.ws.onopen = null;
       this.ws.onclose = null;
       this.ws.onerror = null;
       this.ws.onmessage = null;
-      this.ws.close();
+      try {
+        this.ws.close();
+      } catch {}
       this.ws = null;
     }
 
@@ -682,6 +784,7 @@ export class GeminiLiveClient {
     }
 
     if (this.scriptProcessor) {
+      this.scriptProcessor.onaudioprocess = null;
       this.scriptProcessor.disconnect();
       this.scriptProcessor = null;
     }
@@ -696,14 +799,12 @@ export class GeminiLiveClient {
       this.audioCtx = null;
     }
 
-    this.activeSources = [];
-    this.isPlayingOutput = false;
-    this.nextPlayTime = 0;
     this.chefSpokenUtterances = [];
-    this.isInterruptedCurrentTurn = false;
+    this.speechRecConsecutiveErrors = 0;
+    this.loudSpeechFrames = 0;
+    this.lastPlaybackEndTime = 0;
+    this.updateStatus("disconnected");
   }
-
-  // --- Utility di Conversione Audio ---
 
   private downsampleTo16kHz(buffer: Float32Array, inputRate: number): Int16Array {
     if (inputRate === 16000) {
@@ -720,7 +821,7 @@ export class GeminiLiveClient {
       let accum = 0;
       let count = 0;
       for (let i = offsetBuffer; i < nextOffsetBuffer && i < buffer.length; i++) {
-        const val = Number.isFinite(buffer[i]) ? buffer[i] : 0;
+        const val = Number.isFinite(buffer[i]) ? buffer[i]! : 0;
         accum += val;
         count++;
       }
@@ -738,7 +839,7 @@ export class GeminiLiveClient {
     const l = buffer.length;
     const buf = new Int16Array(l);
     for (let i = 0; i < l; i++) {
-      const val = Number.isFinite(buffer[i]) ? buffer[i] : 0;
+      const val = Number.isFinite(buffer[i]) ? buffer[i]! : 0;
       const s = Math.max(-1, Math.min(1, val));
       buf[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
     }
@@ -748,7 +849,7 @@ export class GeminiLiveClient {
   private pcm16ToFloat32(pcm16: Int16Array): Float32Array {
     const float32 = new Float32Array(pcm16.length);
     for (let i = 0; i < pcm16.length; i++) {
-      float32[i] = pcm16[i] / 32768.0;
+      float32[i] = pcm16[i]! / 32768.0;
     }
     return float32;
   }
@@ -758,7 +859,7 @@ export class GeminiLiveClient {
     const bytes = new Uint8Array(buffer);
     const len = bytes.byteLength;
     for (let i = 0; i < len; i++) {
-      binary += String.fromCharCode(bytes[i]);
+      binary += String.fromCharCode(bytes[i]!);
     }
     return window.btoa(binary);
   }

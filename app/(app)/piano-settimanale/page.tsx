@@ -291,11 +291,25 @@ export default function PianoSettimanalePage() {
         quantity: `${p.productQuantity}`,
       }));
 
+      let userDietaryContext = "";
+      if (currentUser?.uid) {
+        try {
+          const { getDietaryPreferences, getMemoryFacts, formatUserDietAndMemoryContext } =
+            await import("@/lib/firestore/userMemory");
+          const [dietPrefs, activeFacts] = await Promise.all([
+            getDietaryPreferences(currentUser.uid),
+            getMemoryFacts(currentUser.uid, true),
+          ]);
+          userDietaryContext = formatUserDietAndMemoryContext(dietPrefs, activeFacts);
+        } catch {}
+      }
+
       const suggestion = await generateSingleMealSuggestion(
         slotType,
         dayName,
         expiringSimple,
-        availableSimple
+        availableSimple,
+        userDietaryContext
       );
 
       if (suggestion) {
@@ -345,10 +359,22 @@ export default function PianoSettimanalePage() {
         quantity: `${p.productQuantity}`,
       }));
 
+      let userDietaryContext = "";
+      try {
+        const { getDietaryPreferences, getMemoryFacts, formatUserDietAndMemoryContext } =
+          await import("@/lib/firestore/userMemory");
+        const [dietPrefs, activeFacts] = await Promise.all([
+          getDietaryPreferences(currentUser.uid),
+          getMemoryFacts(currentUser.uid, true),
+        ]);
+        userDietaryContext = formatUserDietAndMemoryContext(dietPrefs, activeFacts);
+      } catch {}
+
       const result = await generateAIAntiWasteWeeklyPlan(
         currentWeekInfo.days,
         expiringSimple,
-        availableSimple
+        availableSimple,
+        userDietaryContext
       );
 
       if (!result || !result.days) {

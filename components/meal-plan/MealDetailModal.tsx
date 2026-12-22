@@ -23,8 +23,13 @@ import {
 import type { MealSlotItem, MealSlotType } from "@/types/firestore/mealPlanType";
 import type { Product } from "@/types/firestore/productType";
 import { findPantryMatch } from "@/lib/utils/ingredientMatcher";
-import { addRawItemToShoppingList } from "@/lib/firestore/shoppingList";
+import { addRawItemsBatchToShoppingList } from "@/lib/firestore/shoppingList";
 import { generateMealInstructions } from "@/lib/genkit/genkit";
+import {
+  getDietaryPreferences,
+  getMemoryFacts,
+  formatUserDietAndMemoryContext,
+} from "@/lib/firestore/userMemory";
 import { saveRecipe } from "@/lib/firestore/recipes";
 import { TraceabilityBadge } from "@/components/memory/TraceabilityBadge";
 
@@ -162,11 +167,13 @@ export const MealDetailModal: React.FC<MealDetailModalProps> = ({
     setCartSuccess(false);
 
     try {
-      for (const ing of toAdd) {
-        await addRawItemToShoppingList(pantryId, ing.name, {
+      await addRawItemsBatchToShoppingList(
+        pantryId,
+        toAdd.map((ing) => ({
+          name: ing.name,
           unit: ing.quantity || "pz",
-        });
-      }
+        }))
+      );
       setCartSuccess(true);
       window.dispatchEvent(new Event("shopping-list-updated"));
       window.dispatchEvent(new Event("inventory-updated"));
@@ -183,10 +190,22 @@ export const MealDetailModal: React.FC<MealDetailModalProps> = ({
   const handleGenerateInstructions = async () => {
     setIsGeneratingSteps(true);
     try {
+      let userDietaryContext = "";
+      if (userId) {
+        try {
+          const [dietPrefs, activeFacts] = await Promise.all([
+            getDietaryPreferences(userId),
+            getMemoryFacts(userId, true),
+          ]);
+          userDietaryContext = formatUserDietAndMemoryContext(dietPrefs, activeFacts);
+        } catch {}
+      }
+
       const result = await generateMealInstructions(
         slotItem.recipeTitle,
         slotItem.ingredients?.map((i) => ({ name: i.name, quantity: i.quantity })) || [],
-        slotItem.notes
+        slotItem.notes,
+        userDietaryContext
       );
 
       if (result && result.instructions && result.instructions.length > 0) {

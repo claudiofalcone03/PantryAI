@@ -4,73 +4,92 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ===============================================================
-    // Assumed Data Model
+    // Assumed Data Model (PantryAI v2)
     // ===============================================================
     //
     // Collection: users
     // Document ID: userId (matches Firebase Auth uid)
     // Fields:
-    //   - userId: string (required, immutable)
-    //   - userEmail: string (required)
-    //   - userProfileName: string (optional)
-    //   - userProfilePhotoURL: string (optional)
+    //   - userId: string (optional on partial merge create, immutable once set)
+    //   - userEmail: string (optional on partial merge create, <= 254 chars)
+    //   - userProfileName: string | null (optional, <= 120 chars)
+    //   - userProfilePhotoURL: string | null (optional, <= 2048 chars)
     //   - userProfileCreatedAt: timestamp (optional)
-    //   - userProfilePantryIds: list of strings (optional, pantries joined)
-    //   - userProfileCurrentPantryId: string or null (optional, active pantry)
-    //   - memoryFactsCount: number (optional, count of stored memory facts)
-    //   - dietaryPreferences: map (optional, dietary regimes, allergies, custom notes)
+    //   - userProfilePantryIds: list of strings | null (optional, <= 100 items)
+    //   - userProfileCurrentPantryId: string | null (optional)
+    //   - fcmTokens: list of strings | null (optional, <= 50 items)
+    //   - memoryFactsCount: number | null (optional)
+    //   - dietaryPreferences: map | null (optional)
+    //   - notificationPreferences: map | null (optional)
+    //   - userProfileNavTabs / userProfileDesktopNavTabs: list | null (optional)
+    //   - foodWasteTelemetryEnabled: bool | null (optional)
+    //   - inventorySortCriteria: string | null (optional)
+    //   - RESERVED server-only fields (client writes strictly denied):
+    //       mcpToken, mcpTokenHash, mcpTokenPrefix, mcpTokenCreatedAt
+    //
+    // Subcollection: users/{userId}/recipes/{recipeId}
+    //   - recipeAuthorUid: string (required on create == userId, immutable)
+    //   - recipeTitle: string (required, 1-200 chars)
+    //
+    // Subcollection: users/{userId}/mealPlans/{planId}
+    //   - userId: string (optional, immutable == userId if present)
+    //
+    // Subcollection: users/{userId}/pantryChats/{pantryId}/messages/{messageId}
+    //   - Owner-only assistant chat messages
     //
     // Subcollection: users/{userId}/memoryFacts/{factId}
-    // Document ID: factId
-    // Fields:
-    //   - id: string (optional, immutable)
+    //   - id: string (optional, immutable, <= 100 chars)
     //   - text: string (required, 1-1000 chars)
-    //   - category: string (required, enum: 'diet' | 'taste_dislike' | 'taste_preference' | 'cooking_habit' | 'household' | 'other')
+    //   - category: string (required, enum)
     //   - source: string (optional, enum: 'learned' | 'user')
     //   - isActive: bool (required)
-    //   - createdAt: timestamp (optional, immutable)
-    //   - updatedAt: timestamp (optional)
+    //   - createdAt: timestamp | null (optional, immutable when non-null)
+    //   - updatedAt: timestamp | null (optional)
+    //
+    // Collection: mcpTokens (SERVER-ONLY via Firebase Admin SDK)
+    // Document ID: tokenHash (SHA-256)
+    //   - Completely inaccessible to clients (allow read, write: if false)
     //
     // Collection: pantries
     // Document ID: pantryId
     // Fields:
-    //   - pantryId: string (optional, immutable)
+    //   - pantryId: string (optional, matches doc ID, immutable)
     //   - pantryName: string (required, 1-100 chars)
-    //   - pantryOwnerId: string (required, auth.uid of creator, transferrable by owner)
-    //   - pantryCreatedAt: timestamp (required, immutable)
-    //   - pantryUpdatedAt: timestamp (optional)
-    //   - pantryInviteCode: string (optional, 6 chars)
-    //   - pantryCategories: list of strings (optional)
+    //   - pantryOwnerId: string (required, creator uid, immutable for non-owners)
+    //   - pantryMemberIds: list of strings (required on create == [uid], source of truth for access)
     //   - pantryMembers: list of maps [{ memberId, memberRole, memberJoinedAtPantry, memberName }]
+    //   - pantryCreatedAt: timestamp (immutable for non-owners and owners if present)
+    //   - pantryUpdatedAt: timestamp (optional)
+    //   - pantryInviteCode: string (optional, immutable for non-owners)
+    //   - pantryCategories: list of strings (optional, <= 50 items)
+    //   - pantryCategoryIcons: map (optional, <= 50 entries)
+    //
+    // Subcollection: pantries/{pantryId}/sharedRecipes/{recipeId}
+    //   - recipeSharedWithPantryId: string (required == pantryId, immutable)
+    //   - recipeTitle: string (required, 1-200 chars)
     //
     // Subcollection: pantries/{pantryId}/history/{logId}
-    // Document ID: logId
-    // Fields:
-    //   - logId: string
-    //   - pantryId: string
-    //   - productId: string
-    //   - productName: string
-    //   - resolvedAt: timestamp
-    //   - resolution: string ('consumed' | 'rescued' | 'wasted')
+    //   - pantryId: string (optional, must match parent pantryId if present, immutable)
+    //   - productName: string (optional, <= 200 chars)
+    //   - resolution: string (optional, enum: 'consumed' | 'rescued' | 'wasted')
     //
     // Collection: products
     // Document ID: productId
     // Fields:
-    //   - productId: string (immutable)
+    //   - productId: string (optional, immutable)
     //   - productPantryId: string (required, immutable)
     //   - productName: string (required, 1-200 chars)
-    //   - productQuantity: number
-    //   - productCreatedAt: timestamp (immutable)
+    //   - productQuantity: number (required)
+    //   - productCreatedAt: timestamp (optional, immutable)
     //   - productUpdatedAt: timestamp (optional)
     //
     // Collection: shoppingListItems
     // Document ID: itemId
     // Fields:
-    //   - listItemId: string (immutable)
+    //   - listItemId: string (optional, immutable)
     //   - listItemPantryId: string (required, immutable)
     //   - listItemName: string (required, 1-200 chars)
-    //   - listItemStatus: string ('toBuy' | 'reserved' | 'purchased')
-    //   - listItemCreatedAt: timestamp (immutable)
+    //   - listItemCreatedAt: timestamp (optional, immutable)
     //   - listItemUpdatedAt: timestamp (optional)
     //
     // ===============================================================
@@ -91,94 +110,65 @@ service cloud.firestore {
       return isAuthenticated() && resource.data.pantryOwnerId == request.auth.uid;
     }
 
+    // Membership check based EXCLUSIVELY on pantries/{pantryId}.pantryMemberIds.
     function isPantryMember(pantryId) {
       return isAuthenticated() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        'userProfilePantryIds' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.userProfilePantryIds != null &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.userProfilePantryIds is list &&
-        pantryId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.userProfilePantryIds;
+        pantryId is string &&
+        exists(/databases/$(database)/documents/pantries/$(pantryId)) &&
+        'pantryMemberIds' in get(/databases/$(database)/documents/pantries/$(pantryId)).data &&
+        get(/databases/$(database)/documents/pantries/$(pantryId)).data.pantryMemberIds is list &&
+        request.auth.uid in get(/databases/$(database)/documents/pantries/$(pantryId)).data.pantryMemberIds;
     }
 
-    function isPantryOwnerOf(pantryId) {
-      return exists(/databases/$(database)/documents/pantries/$(pantryId)) &&
-        get(/databases/$(database)/documents/pantries/$(pantryId)).data.pantryOwnerId == request.auth.uid;
-    }
-
-    // Helper for users/{userId} update:
-    // Validates that an authorized pantry owner is removing this user from their pantry.
-    // Prohibits injecting any other pantry, modifying any profile fields, or changing unrelated pantries.
-    function isOwnerRemovingMemberFromUserDoc() {
-      let oldPantries = resource.data.userProfilePantryIds;
-      let newPantries = request.resource.data.userProfilePantryIds;
-      return ('userProfilePantryIds' in resource.data) &&
-        resource.data.userProfilePantryIds is list &&
-        ('userProfilePantryIds' in request.resource.data) &&
-        request.resource.data.userProfilePantryIds is list &&
-        newPantries.size() == oldPantries.size() - 1 &&
-        oldPantries.hasAll(newPantries) &&
-        (
-          !('userProfileCurrentPantryId' in request.resource.data) ||
-          request.resource.data.userProfileCurrentPantryId == null ||
-          request.resource.data.userProfileCurrentPantryId in newPantries ||
-          request.resource.data.userProfileCurrentPantryId == resource.data.userProfileCurrentPantryId
-        ) &&
-        oldPantries.size() > 0 && (
-          (! (oldPantries[0] in newPantries) && isPantryOwnerOf(oldPantries[0])) ||
-          (oldPantries.size() > 1 && ! (oldPantries[1] in newPantries) && isPantryOwnerOf(oldPantries[1])) ||
-          (oldPantries.size() > 2 && ! (oldPantries[2] in newPantries) && isPantryOwnerOf(oldPantries[2])) ||
-          (oldPantries.size() > 3 && ! (oldPantries[3] in newPantries) && isPantryOwnerOf(oldPantries[3])) ||
-          (oldPantries.size() > 4 && ! (oldPantries[4] in newPantries) && isPantryOwnerOf(oldPantries[4])) ||
-          (oldPantries.size() > 5 && ! (oldPantries[5] in newPantries) && isPantryOwnerOf(oldPantries[5])) ||
-          (oldPantries.size() > 6 && ! (oldPantries[6] in newPantries) && isPantryOwnerOf(oldPantries[6])) ||
-          (oldPantries.size() > 7 && ! (oldPantries[7] in newPantries) && isPantryOwnerOf(oldPantries[7])) ||
-          (oldPantries.size() > 8 && ! (oldPantries[8] in newPantries) && isPantryOwnerOf(oldPantries[8])) ||
-          (oldPantries.size() > 9 && ! (oldPantries[9] in newPantries) && isPantryOwnerOf(oldPantries[9]))
-        );
-    }
-
-    // Helper for pantries/{pantryId} update by active members:
-    // Members can update operational fields (name, categories, updatedAt) or remove themselves (leaving)
-    // but CANNOT change pantryOwnerId or pantryInviteCode.
-    function isMemberOperationalUpdate(pantryId) {
+    // Equivalent membership check directly on the pantry document resource.data.
+    // Avoids a redundant self-get and enables provable list queries with
+    // where('pantryMemberIds', 'array-contains', uid).
+    function isResourcePantryMember() {
       return isAuthenticated() &&
-        isPantryMember(pantryId) &&
-        request.resource.data.pantryOwnerId == resource.data.pantryOwnerId &&
-        request.resource.data.pantryInviteCode == resource.data.pantryInviteCode &&
-        (!('pantryCreatedAt' in resource.data) || request.resource.data.pantryCreatedAt == resource.data.pantryCreatedAt) &&
-        (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pantryName', 'pantryCategories', 'pantryUpdatedAt']) ||
-          (
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pantryMembers', 'pantryUpdatedAt']) &&
-            'pantryMembers' in resource.data &&
-            resource.data.pantryMembers is list &&
-            request.resource.data.pantryMembers is list &&
-            request.resource.data.pantryMembers.size() == resource.data.pantryMembers.size() - 1 &&
-            resource.data.pantryMembers.hasAll(request.resource.data.pantryMembers)
-          )
-        );
+        'pantryMemberIds' in resource.data &&
+        resource.data.pantryMemberIds is list &&
+        request.auth.uid in resource.data.pantryMemberIds;
     }
 
-    // Helper for pantries/{pantryId} update by users joining via invite code:
-    // Can ONLY update pantryMembers by appending their own UID as editor.
-    function isJoiningViaCode() {
-      return isAuthenticated() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pantryMembers']) &&
-        request.resource.data.pantryOwnerId == resource.data.pantryOwnerId &&
-        request.resource.data.pantryName == resource.data.pantryName &&
-        request.resource.data.pantryInviteCode == resource.data.pantryInviteCode &&
-        (!('pantryCreatedAt' in resource.data) || request.resource.data.pantryCreatedAt == resource.data.pantryCreatedAt) &&
-        'pantryMembers' in resource.data &&
-        resource.data.pantryMembers is list &&
-        request.resource.data.pantryMembers is list &&
-        request.resource.data.pantryMembers.size() == resource.data.pantryMembers.size() + 1 &&
-        request.resource.data.pantryMembers.size() <= 10 &&
-        request.resource.data.pantryMembers.hasAll(resource.data.pantryMembers) &&
-        request.resource.data.pantryMembers[resource.data.pantryMembers.size()].memberId == request.auth.uid &&
-        request.resource.data.pantryMembers[resource.data.pantryMembers.size()].memberRole == 'editor';
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
-    // Helper to validate atomic memory facts in users/{userId}/memoryFacts/{factId}
+    function reservedMcpFields() {
+      return ['mcpToken', 'mcpTokenHash', 'mcpTokenPrefix', 'mcpTokenCreatedAt'];
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidOptionalBoundedString(field, maxLen) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        (request.resource.data[field] is string && request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalBoundedList(field, maxLen) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        (request.resource.data[field] is list && request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidUserProfileFields() {
+      return isValidOptionalBoundedString('userEmail', 254) &&
+        isValidOptionalBoundedString('userProfileName', 120) &&
+        isValidOptionalBoundedString('userProfilePhotoURL', 2048) &&
+        isValidOptionalBoundedList('userProfilePantryIds', 100) &&
+        isValidOptionalBoundedList('fcmTokens', 50);
+    }
+
+    function isValidRecipeTitle() {
+      return 'recipeTitle' in request.resource.data &&
+        request.resource.data.recipeTitle is string &&
+        request.resource.data.recipeTitle.size() > 0 &&
+        request.resource.data.recipeTitle.size() <= 200;
+    }
+
     function isValidMemoryFact() {
       return request.resource.data.keys().hasAll(['text', 'category', 'isActive']) &&
         request.resource.data.keys().hasOnly(['text', 'category', 'source', 'isActive', 'createdAt', 'updatedAt', 'id']) &&
@@ -194,47 +184,173 @@ service cloud.firestore {
         (!('id' in request.resource.data) || (request.resource.data.id is string && request.resource.data.id.size() <= 100));
     }
 
+    function isValidPantryName() {
+      return 'pantryName' in request.resource.data &&
+        request.resource.data.pantryName is string &&
+        request.resource.data.pantryName.size() > 0 &&
+        request.resource.data.pantryName.size() <= 100;
+    }
+
+    function isValidPantryCreate(pantryId) {
+      return request.resource.data.pantryOwnerId == request.auth.uid &&
+        'pantryMemberIds' in request.resource.data &&
+        request.resource.data.pantryMemberIds is list &&
+        request.resource.data.pantryMemberIds == [request.auth.uid] &&
+        isValidPantryName() &&
+        (!('pantryId' in request.resource.data) || request.resource.data.pantryId == pantryId) &&
+        (!('pantryCategories' in request.resource.data) || (request.resource.data.pantryCategories is list && request.resource.data.pantryCategories.size() <= 50)) &&
+        (!('pantryCategoryIcons' in request.resource.data) || (request.resource.data.pantryCategoryIcons is map && request.resource.data.pantryCategoryIcons.size() <= 50));
+    }
+
+    function isValidPantryOwnerUpdate() {
+      return isPantryOwner() &&
+        (!('pantryMemberIds' in resource.data) || 'pantryMemberIds' in request.resource.data) &&
+        (!('pantryMemberIds' in request.resource.data) || (
+          request.resource.data.pantryMemberIds is list &&
+          request.resource.data.pantryMemberIds.size() <= 50
+        )) &&
+        (!('pantryName' in request.resource.data) || isValidPantryName()) &&
+        (!('pantryId' in resource.data) || request.resource.data.pantryId == resource.data.pantryId) &&
+        (!('pantryCreatedAt' in resource.data) || request.resource.data.pantryCreatedAt == resource.data.pantryCreatedAt);
+    }
+
+    function isValidPantryOperationalFields(changedKeys) {
+      return changedKeys.hasOnly(['pantryName', 'pantryCategories', 'pantryCategoryIcons', 'pantryUpdatedAt']) &&
+        (!changedKeys.hasAny(['pantryName']) || isValidPantryName()) &&
+        (!changedKeys.hasAny(['pantryCategories']) || (
+          'pantryCategories' in request.resource.data &&
+          request.resource.data.pantryCategories is list &&
+          request.resource.data.pantryCategories.size() <= 50
+        )) &&
+        (!changedKeys.hasAny(['pantryCategoryIcons']) || (
+          'pantryCategoryIcons' in request.resource.data &&
+          request.resource.data.pantryCategoryIcons is map &&
+          request.resource.data.pantryCategoryIcons.size() <= 50
+        ));
+    }
+
+    // Ensures the single removed entry in pantryMembers belongs to request.auth.uid
+    // (prevents a leaving member from removing another member's entry).
+    function isRemovedMemberSelf(oldMembers, newMembers) {
+      return oldMembers.size() <= 10 && (
+        (oldMembers.size() > 0 && !(oldMembers[0] in newMembers) && 'memberId' in oldMembers[0] && oldMembers[0].memberId == request.auth.uid) ||
+        (oldMembers.size() > 1 && !(oldMembers[1] in newMembers) && 'memberId' in oldMembers[1] && oldMembers[1].memberId == request.auth.uid) ||
+        (oldMembers.size() > 2 && !(oldMembers[2] in newMembers) && 'memberId' in oldMembers[2] && oldMembers[2].memberId == request.auth.uid) ||
+        (oldMembers.size() > 3 && !(oldMembers[3] in newMembers) && 'memberId' in oldMembers[3] && oldMembers[3].memberId == request.auth.uid) ||
+        (oldMembers.size() > 4 && !(oldMembers[4] in newMembers) && 'memberId' in oldMembers[4] && oldMembers[4].memberId == request.auth.uid) ||
+        (oldMembers.size() > 5 && !(oldMembers[5] in newMembers) && 'memberId' in oldMembers[5] && oldMembers[5].memberId == request.auth.uid) ||
+        (oldMembers.size() > 6 && !(oldMembers[6] in newMembers) && 'memberId' in oldMembers[6] && oldMembers[6].memberId == request.auth.uid) ||
+        (oldMembers.size() > 7 && !(oldMembers[7] in newMembers) && 'memberId' in oldMembers[7] && oldMembers[7].memberId == request.auth.uid) ||
+        (oldMembers.size() > 8 && !(oldMembers[8] in newMembers) && 'memberId' in oldMembers[8] && oldMembers[8].memberId == request.auth.uid) ||
+        (oldMembers.size() > 9 && !(oldMembers[9] in newMembers) && 'memberId' in oldMembers[9] && oldMembers[9].memberId == request.auth.uid)
+      );
+    }
+
+    function isMemberSelfLeaveListsValid() {
+      let oldIds = resource.data.pantryMemberIds;
+      let newIds = request.resource.data.pantryMemberIds;
+      let oldMembers = resource.data.pantryMembers;
+      let newMembers = request.resource.data.pantryMembers;
+      return oldIds is list &&
+        newIds is list &&
+        newIds.size() == oldIds.size() - 1 &&
+        oldIds.hasAll(newIds) &&
+        !(request.auth.uid in newIds) &&
+        oldMembers is list &&
+        newMembers is list &&
+        newMembers.size() == oldMembers.size() - 1 &&
+        oldMembers.hasAll(newMembers) &&
+        isRemovedMemberSelf(oldMembers, newMembers);
+    }
+
+    function isMemberSelfLeave(changedKeys) {
+      return changedKeys.hasOnly(['pantryMembers', 'pantryMemberIds', 'pantryUpdatedAt']) &&
+        request.auth.uid != resource.data.pantryOwnerId &&
+        'pantryMemberIds' in resource.data &&
+        'pantryMemberIds' in request.resource.data &&
+        'pantryMembers' in resource.data &&
+        'pantryMembers' in request.resource.data &&
+        isMemberSelfLeaveListsValid();
+    }
+
+    // Allows active pantry members to update operational metadata (Case A)
+    // or leave the pantry themselves (Case B). Cannot alter ownerId, inviteCode, or createdAt.
+    function isMemberOperationalUpdate(pantryId) {
+      let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
+      return isAuthenticated() &&
+        isPantryMember(pantryId) &&
+        areImmutableFieldsUnchanged(['pantryOwnerId', 'pantryInviteCode', 'pantryCreatedAt']) &&
+        (
+          isValidPantryOperationalFields(changedKeys) ||
+          isMemberSelfLeave(changedKeys)
+        );
+    }
+
+    function isValidHistoryLogFields() {
+      return isValidOptionalBoundedString('productName', 200) &&
+        (!('resolution' in request.resource.data) || (
+          request.resource.data.resolution is string &&
+          request.resource.data.resolution in ['consumed', 'rescued', 'wasted']
+        ));
+    }
+
+    function isValidProductFields() {
+      return 'productName' in request.resource.data &&
+        request.resource.data.productName is string &&
+        request.resource.data.productName.size() > 0 &&
+        request.resource.data.productName.size() <= 200 &&
+        'productQuantity' in request.resource.data &&
+        request.resource.data.productQuantity is number;
+    }
+
+    function isValidShoppingListItemFields() {
+      return 'listItemName' in request.resource.data &&
+        request.resource.data.listItemName is string &&
+        request.resource.data.listItemName.size() > 0 &&
+        request.resource.data.listItemName.size() <= 200;
+    }
+
     // ===============================================================
     // Rules
     // ===============================================================
 
     match /users/{userId} {
-      // Read allowed to all authenticated users so members can see member names and emails
-      allow read: if isAuthenticated();
-      
-      // Creation and deletion strictly limited to the account owner
-      allow create, delete: if isOwner(userId);
-      
-      // Update allowed to the account owner, OR to an authorized pantry owner removing this user
-      allow update: if isAuthenticated() && (
-        (
-          request.auth.uid == userId &&
-          (!('userId' in request.resource.data) || request.resource.data.userId == userId)
-        ) ||
-        (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userProfilePantryIds', 'userProfileCurrentPantryId']) &&
-          isOwnerRemovingMemberFromUserDoc()
-        )
-      );
+      // Strictly owner-only (protects PII such as email and FCM tokens)
+      allow read, delete: if isOwner(userId);
+
+      // Owner-only create; blocks writing reserved server-side MCP token fields
+      allow create: if isOwner(userId) &&
+        (!('userId' in request.resource.data) || request.resource.data.userId == userId) &&
+        !request.resource.data.keys().hasAny(reservedMcpFields()) &&
+        isValidUserProfileFields();
+
+      // Owner-only update; userId immutable and reserved MCP token fields untouchable
+      allow update: if isOwner(userId) &&
+        (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId) &&
+        (!('userId' in request.resource.data) || request.resource.data.userId == userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(reservedMcpFields()) &&
+        isValidUserProfileFields();
 
       // Personal user recipes
       match /recipes/{recipeId} {
         allow read, delete: if isOwner(userId);
         allow create: if isOwner(userId) &&
           request.resource.data.recipeAuthorUid == userId &&
-          request.resource.data.recipeTitle is string &&
-          request.resource.data.recipeTitle.size() > 0 &&
-          request.resource.data.recipeTitle.size() <= 200;
+          isValidRecipeTitle();
         allow update: if isOwner(userId) &&
           (!('recipeAuthorUid' in resource.data) || request.resource.data.recipeAuthorUid == resource.data.recipeAuthorUid) &&
-          request.resource.data.recipeTitle is string &&
-          request.resource.data.recipeTitle.size() > 0 &&
-          request.resource.data.recipeTitle.size() <= 200;
+          (!('recipeAuthorUid' in request.resource.data) || request.resource.data.recipeAuthorUid == userId) &&
+          isValidRecipeTitle();
       }
 
       // Personal user weekly meal plans
       match /mealPlans/{planId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          (!('userId' in request.resource.data) || request.resource.data.userId == userId);
+        allow update: if isOwner(userId) &&
+          (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId) &&
+          (!('userId' in request.resource.data) || request.resource.data.userId == userId);
       }
 
       // Personal pantry assistant chat history
@@ -246,99 +362,86 @@ service cloud.firestore {
       match /memoryFacts/{factId} {
         allow read, delete: if isOwner(userId);
         allow create: if isOwner(userId) && isValidMemoryFact();
-        allow update: if isOwner(userId) && isValidMemoryFact() &&
+        allow update: if isOwner(userId) &&
+          isValidMemoryFact() &&
           (!('id' in resource.data) || request.resource.data.id == resource.data.id) &&
           (!('createdAt' in resource.data) || resource.data.createdAt == null || request.resource.data.createdAt == resource.data.createdAt);
       }
     }
 
+    // Hashed MCP tokens — exclusively managed by Firebase Admin SDK
+    match /mcpTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
     match /pantries/{pantryId} {
-      // Read allowed to all authenticated users (required for join query by invite code)
-      allow read: if isAuthenticated();
-      
-      // Pantry creation allowed to authenticated users setting themselves as owner
-      allow create: if isAuthenticated() &&
-        request.resource.data.pantryOwnerId == request.auth.uid &&
-        request.resource.data.pantryName is string &&
-        request.resource.data.pantryName.size() > 0 &&
-        request.resource.data.pantryName.size() <= 100;
-      
-      // Delete strictly restricted to the pantry owner
-      allow delete: if isAuthenticated() && resource.data.pantryOwnerId == request.auth.uid;
-      
-      // Update restricted to:
-      // 1. The owner (can update operational fields, members, or transfer ownership)
-      // 2. Active members (can update operational fields or leave, but cannot touch ownerId or inviteCode)
-      // 3. New members joining via code (can ONLY append themselves to pantryMembers as editor)
-      allow update: if isPantryOwner() || isMemberOperationalUpdate(pantryId) || isJoiningViaCode();
+      // Read strictly restricted to pantry members (prevents invite code enumeration)
+      allow read: if isResourcePantryMember();
+
+      // Creator must set themselves as owner and sole initial member
+      allow create: if isAuthenticated() && isValidPantryCreate(pantryId);
+
+      // Update allowed only for owner or valid member operational/self-leave updates
+      // (joining via invite code and removing other members are server-only via Admin SDK)
+      allow update: if isValidPantryOwnerUpdate() || isMemberOperationalUpdate(pantryId);
+
+      // Delete strictly restricted to pantry owner
+      allow delete: if isPantryOwner();
 
       // Recipes shared with this pantry
       match /sharedRecipes/{recipeId} {
-        allow read, delete: if isAuthenticated() && isPantryMember(pantryId);
-        allow create: if isAuthenticated() &&
-          isPantryMember(pantryId) &&
+        allow read, delete: if isPantryMember(pantryId);
+        allow create: if isPantryMember(pantryId) &&
           request.resource.data.recipeSharedWithPantryId == pantryId &&
-          request.resource.data.recipeTitle is string &&
-          request.resource.data.recipeTitle.size() > 0 &&
-          request.resource.data.recipeTitle.size() <= 200;
-        allow update: if isAuthenticated() &&
-          isPantryMember(pantryId) &&
+          isValidRecipeTitle();
+        allow update: if isPantryMember(pantryId) &&
           request.resource.data.recipeSharedWithPantryId == resource.data.recipeSharedWithPantryId &&
-          request.resource.data.recipeTitle is string &&
-          request.resource.data.recipeTitle.size() > 0 &&
-          request.resource.data.recipeTitle.size() <= 200;
+          request.resource.data.recipeSharedWithPantryId == pantryId &&
+          isValidRecipeTitle();
+      }
+
+      // Product consumption/rescue/waste audit history
+      match /history/{logId} {
+        allow read, delete: if isPantryMember(pantryId);
+        allow create: if isPantryMember(pantryId) &&
+          (!('pantryId' in request.resource.data) || request.resource.data.pantryId == pantryId) &&
+          isValidHistoryLogFields();
+        allow update: if isPantryMember(pantryId) &&
+          (!('pantryId' in request.resource.data) || request.resource.data.pantryId == pantryId) &&
+          (!('pantryId' in resource.data) || request.resource.data.pantryId == resource.data.pantryId) &&
+          isValidHistoryLogFields();
       }
     }
 
-    match /pantries/{pantryId}/history/{logId} {
-      // Access to product history restricted to members of the pantry
-      allow read, write: if isAuthenticated() && isPantryMember(pantryId);
-    }
-
     match /products/{productId} {
-      // Read and delete only for members of the pantry
-      allow read, delete: if isAuthenticated() && isPantryMember(resource.data.productPantryId);
-      
-      // Create only for members of the target pantry
-      allow create: if isAuthenticated() && 
-        isPantryMember(request.resource.data.productPantryId) &&
-        request.resource.data.productName is string &&
-        request.resource.data.productName.size() > 0 &&
-        request.resource.data.productName.size() <= 200 &&
-        request.resource.data.productQuantity is number;
-      
-      // Update only for members of the pantry; productPantryId cannot be transferred
-      allow update: if isAuthenticated() && 
-        isPantryMember(resource.data.productPantryId) &&
+      allow read, delete: if isPantryMember(resource.data.productPantryId);
+
+      allow create: if isPantryMember(request.resource.data.productPantryId) &&
+        isValidProductFields();
+
+      allow update: if isPantryMember(resource.data.productPantryId) &&
         request.resource.data.productPantryId == resource.data.productPantryId &&
         (!('productId' in resource.data) || request.resource.data.productId == resource.data.productId) &&
         (!('productCreatedAt' in resource.data) || request.resource.data.productCreatedAt == resource.data.productCreatedAt) &&
-        request.resource.data.productName is string &&
-        request.resource.data.productName.size() > 0 &&
-        request.resource.data.productName.size() <= 200 &&
-        request.resource.data.productQuantity is number;
+        isValidProductFields();
     }
 
     match /shoppingListItems/{itemId} {
-      // Read and delete only for members of the pantry
-      allow read, delete: if isAuthenticated() && isPantryMember(resource.data.listItemPantryId);
-      
-      // Create only for members of the target pantry
-      allow create: if isAuthenticated() && 
-        isPantryMember(request.resource.data.listItemPantryId) &&
-        request.resource.data.listItemName is string &&
-        request.resource.data.listItemName.size() > 0 &&
-        request.resource.data.listItemName.size() <= 200;
-      
-      // Update only for members of the pantry; listItemPantryId cannot be transferred
-      allow update: if isAuthenticated() && 
-        isPantryMember(resource.data.listItemPantryId) &&
+      allow read, delete: if isPantryMember(resource.data.listItemPantryId);
+
+      allow create: if isPantryMember(request.resource.data.listItemPantryId) &&
+        isValidShoppingListItemFields();
+
+      allow update: if isPantryMember(resource.data.listItemPantryId) &&
         request.resource.data.listItemPantryId == resource.data.listItemPantryId &&
         (!('listItemId' in resource.data) || request.resource.data.listItemId == resource.data.listItemId) &&
         (!('listItemCreatedAt' in resource.data) || request.resource.data.listItemCreatedAt == resource.data.listItemCreatedAt) &&
-        request.resource.data.listItemName is string &&
-        request.resource.data.listItemName.size() > 0 &&
-        request.resource.data.listItemName.size() <= 200;
+        isValidShoppingListItemFields();
+    }
+
+    // Explicit default deny for all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
     }
 
   }

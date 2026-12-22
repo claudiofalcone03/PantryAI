@@ -5,12 +5,11 @@ import {
   setDoc,
   collection,
   getDocs,
-  addDoc,
   updateDoc,
-  deleteDoc,
+  writeBatch,
+  runTransaction,
   query,
   orderBy,
-  where,
   serverTimestamp,
   increment,
 } from "firebase/firestore";
@@ -28,23 +27,25 @@ export const DEFAULT_DIETARY_PREFERENCES: UserDietaryPreferences = {
   customNotes: "",
 };
 
-/**
- * Recupera le preferenze dietetiche memorizzate per l'utente in `users/{userId}`
- */
+// Pre-filtro leggero per evitare chiamate LLM su saluti, comandi inventario o domande banali
+const MEMORY_SIGNAL_REGEX =
+  /\b(odio|adoro|amo|preferisc|non\s+mangio|non\s+gradisc|non\s+sopporto|mi\s+piac|non\s+mi\s+piac|allergi|intolleran|celiac|glutine|lattosio|vegan|vegetarian|pescetarian|keto|chetogenic|dieta|regime|cucino\s+per|bambin|figli|senza\s+sale|piccant|sotto\s+i\s+\d+\s+min|rapidi|veloci|poco\s+tempo|sempre|mai|evito|rinuncio)\b/i;
+
 export async function getDietaryPreferences(userId: string): Promise<UserDietaryPreferences> {
   if (!userId) return DEFAULT_DIETARY_PREFERENCES;
 
   try {
     const userRef = doc(db, "users", userId);
     const snap = await getDoc(userRef);
-    if (!snap.exists()) {
-      return DEFAULT_DIETARY_PREFERENCES;
-    }
+    if (!snap.exists()) return DEFAULT_DIETARY_PREFERENCES;
+
     const data = snap.data();
     if (data.dietaryPreferences) {
       return {
         primaryRegime: data.dietaryPreferences.primaryRegime || "mediterranean",
-        allergies: Array.isArray(data.dietaryPreferences.allergies) ? data.dietaryPreferences.allergies : [],
+        allergies: Array.isArray(data.dietaryPreferences.allergies)
+          ? data.dietaryPreferences.allergies
+          : [],
         customNotes: data.dietaryPreferences.customNotes || "",
         updatedAt: data.dietaryPreferences.updatedAt,
       };
@@ -56,9 +57,6 @@ export async function getDietaryPreferences(userId: string): Promise<UserDietary
   }
 }
 
-/**
- * Salva o aggiorna le preferenze dietetiche dell'utente in `users/{userId}`
- */
 export async function saveDietaryPreferences(
   userId: string,
   prefs: Partial<UserDietaryPreferences>
@@ -71,7 +69,8 @@ export async function saveDietaryPreferences(
     const updated: UserDietaryPreferences = {
       primaryRegime: prefs.primaryRegime || existing.primaryRegime,
       allergies: Array.isArray(prefs.allergies) ? prefs.allergies : existing.allergies,
-      customNotes: prefs.customNotes !== undefined ? prefs.customNotes : (existing.customNotes || ""),
+      customNotes:
+        prefs.customNotes !== undefined ? prefs.customNotes : existing.customNotes || "",
     };
 
     await setDoc(
@@ -90,9 +89,6 @@ export async function saveDietaryPreferences(
   }
 }
 
-/**
- * Recupera l'elenco dei principi atomici della memoria dell'IA da `users/{userId}/memoryFacts`
- */
 export async function getMemoryFacts(
   userId: string,
   onlyActive = false
@@ -101,23 +97,20 @@ export async function getMemoryFacts(
 
   try {
     const subColRef = collection(db, "users", userId, "memoryFacts");
-    // Interroga ordinando per createdAt: evita l'obbligo di indice composito Firestore
     const q = query(subColRef, orderBy("createdAt", "desc"));
-
     const snap = await getDocs(q);
-    let list: AtomicMemoryPrinciple[] = [];
 
-    snap.forEach((d) => {
+    let list: AtomicMemoryPrinciple[] = snap.docs.map((d) => {
       const data = d.data();
-      list.push({
+      return {
         id: d.id,
         text: data.text || "",
         category: (data.category as MemoryCategory) || "other",
         source: data.source === "user" ? "user" : "learned",
-        isActive: data.isActive !== false, // default true
+        isActive: data.isActive !== false,
         createdAt: data.createdAt,
         updatedAt: data.updatedAt,
-      });
+      };
     });
 
     if (onlyActive) {
@@ -132,7 +125,7 @@ export async function getMemoryFacts(
 }
 
 /**
- * Inserisce un nuovo principio atomico nella memoria dell'IA (`users/{userId}/memoryFacts`)
+ * Inserisce un principio atomico e incrementa memoryFactsCount in modo atomico via writeBatch.
  */
 export async function addMemoryFact(
   userId: string,
@@ -146,40 +139,35 @@ export async function addMemoryFact(
   if (!userId) throw new Error("ID utente obbligatorio.");
   if (!fact.text || !fact.text.trim()) throw new Error("Il testo del principio è obbligatorio.");
 
-  const subColRef = collection(db, "users", userId, "memoryFacts");
+  const factRef = doc(collection(db, "users", userId, "memoryFacts"));
+  const userRef = doc(db, "users", userId);
   const now = serverTimestamp();
+  const cleanText = fact.text.trim();
+  const category = fact.category || "other";
+  const source = fact.source || "user";
+  const isActive = fact.isActive !== false;
 
-  const docData = {
-    text: fact.text.trim(),
-    category: fact.category || "other",
-    source: fact.source || "user",
-    isActive: fact.isActive !== false,
+  const batch = writeBatch(db);
+  batch.set(factRef, {
+    text: cleanText,
+    category,
+    source,
+    isActive,
     createdAt: now,
     updatedAt: now,
-  };
-
-  const docRef = await addDoc(subColRef, docData);
-
-  // Aggiorna contatore denormalizzato nel profilo utente
-  try {
-    const userRef = doc(db, "users", userId);
-    await setDoc(userRef, { memoryFactsCount: increment(1) }, { merge: true });
-  } catch (cntErr) {
-    console.warn("[userMemory] Avviso incremento conteggio memoria:", cntErr);
-  }
+  });
+  batch.set(userRef, { memoryFactsCount: increment(1) }, { merge: true });
+  await batch.commit();
 
   return {
-    id: docRef.id,
-    text: fact.text.trim(),
-    category: fact.category || "other",
-    source: fact.source || "user",
-    isActive: fact.isActive !== false,
+    id: factRef.id,
+    text: cleanText,
+    category,
+    source,
+    isActive,
   };
 }
 
-/**
- * Aggiorna il testo, la categoria o lo stato di un principio atomico esistente
- */
 export async function updateMemoryFact(
   userId: string,
   factId: string,
@@ -188,7 +176,7 @@ export async function updateMemoryFact(
   if (!userId || !factId) return;
 
   const factRef = doc(db, "users", userId, "memoryFacts", factId);
-  const dataToUpdate: any = {
+  const dataToUpdate: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
   };
 
@@ -199,9 +187,6 @@ export async function updateMemoryFact(
   await updateDoc(factRef, dataToUpdate);
 }
 
-/**
- * Attiva o disattiva un principio atomico
- */
 export async function toggleMemoryFact(
   userId: string,
   factId: string,
@@ -211,27 +196,29 @@ export async function toggleMemoryFact(
 }
 
 /**
- * Elimina definitivamente un principio atomico dalla memoria
+ * Elimina un principio atomico in transazione verificandone l'esistenza prima di decrementare memoryFactsCount.
  */
 export async function deleteMemoryFact(userId: string, factId: string): Promise<void> {
   if (!userId || !factId) return;
 
   const factRef = doc(db, "users", userId, "memoryFacts", factId);
-  await deleteDoc(factRef);
+  const userRef = doc(db, "users", userId);
 
-  // Aggiorna contatore denormalizzato
-  try {
-    const userRef = doc(db, "users", userId);
-    await setDoc(userRef, { memoryFactsCount: increment(-1) }, { merge: true });
-  } catch (cntErr) {
-    console.warn("[userMemory] Avviso decremento conteggio memoria:", cntErr);
-  }
+  await runTransaction(db, async (tx) => {
+    const factSnap = await tx.get(factRef);
+    if (!factSnap.exists()) return;
+
+    const userSnap = await tx.get(userRef);
+    tx.delete(factRef);
+    if (userSnap.exists()) {
+      const currentCount = Number(userSnap.data()?.memoryFactsCount ?? 0);
+      tx.update(userRef, {
+        memoryFactsCount: Math.max(0, currentCount - 1),
+      });
+    }
+  });
 }
 
-/**
- * Formatta in linguaggio naturale per i prompt di Gemini le preferenze dietetiche e i principi atomici attivi.
- * Utilizzato da ZenChef, Chef AI, Copilot e Gemini Live.
- */
 export function formatUserDietAndMemoryContext(
   dietPrefs?: UserDietaryPreferences | null,
   activeFacts: AtomicMemoryPrinciple[] = []
@@ -239,11 +226,15 @@ export function formatUserDietAndMemoryContext(
   const lines: string[] = [];
 
   if (dietPrefs) {
-    const regimeInfo = DIETARY_REGIMES_INFO[dietPrefs.primaryRegime as DietaryRegime] || DIETARY_REGIMES_INFO.mediterranean;
+    const regimeInfo =
+      DIETARY_REGIMES_INFO[dietPrefs.primaryRegime as DietaryRegime] ||
+      DIETARY_REGIMES_INFO.mediterranean;
     lines.push(`- Regime Alimentare Primario: ${regimeInfo.label} (${regimeInfo.description})`);
 
     if (dietPrefs.allergies && dietPrefs.allergies.length > 0) {
-      lines.push(`- ALLERGIE ED INTOLLERANZE SEGNALATE (OBBLIGATORIO EVITARE): ${dietPrefs.allergies.join(", ")}`);
+      lines.push(
+        `- ALLERGIE ED INTOLLERANZE SEGNALATE (OBBLIGATORIO EVITARE): ${dietPrefs.allergies.join(", ")}`
+      );
     }
 
     if (dietPrefs.customNotes && dietPrefs.customNotes.trim()) {
@@ -252,7 +243,9 @@ export function formatUserDietAndMemoryContext(
   }
 
   if (activeFacts && activeFacts.length > 0) {
-    lines.push("\nPRINCIPI ATOMICI MEMORIZZATI SULL'UTENTE (PREFERENZE, GUSTI E ABITUDINI PERSONALI):");
+    lines.push(
+      "\nPRINCIPI ATOMICI MEMORIZZATI SULL'UTENTE (PREFERENZE, GUSTI E ABITUDINI PERSONALI):"
+    );
     activeFacts.forEach((fact) => {
       lines.push(`• [${fact.category.toUpperCase()}] ${fact.text}`);
     });
@@ -263,24 +256,25 @@ export function formatUserDietAndMemoryContext(
   return `\n--- PREFERENZE ALIMENTARI & MEMORIA PERSONALE UTENTE ---\n${lines.join("\n")}\nIMPORTANTE: Rispetta RIGOROSAMENTE le allergie, il regime alimentare e i gusti memorizzati in ogni ricetta, suggerimento o risposta! Se un ingrediente contrasta con una regola, non usarlo o proponi esplicitamente un'alternativa conforme.\n`;
 }
 
-/**
- * Analizza in background un messaggio dell'utente durante le chat per estrarre
- * e memorizzare silenziosamente eventuali nuovi principi atomici (gusti, diete, abitudini).
- * Non blocca la UI e gestisce la deduplicazione.
- */
 export async function learnMemoryFromUserMessage(
   userId: string,
   userMessage: string
 ): Promise<AtomicMemoryPrinciple[]> {
-  if (!userId || !userMessage || userMessage.trim().length < 8) return [];
+  if (!userId || !userMessage) return [];
+  const trimmed = userMessage.trim();
+  if (trimmed.length < 12) return [];
+
+  // Pre-filtro leggero: evita chiamate LLM su messaggi senza segnali di preferenza/vincolo
+  if (!MEMORY_SIGNAL_REGEX.test(trimmed)) {
+    return [];
+  }
 
   try {
     const existing = await getMemoryFacts(userId);
     const existingTexts = existing.map((e) => e.text);
 
-    // Import dinamico della server action per evitare dipendenze circolari
     const { detectMemoryPrinciples } = await import("@/lib/genkit/genkit");
-    const detected = await detectMemoryPrinciples(userMessage, existingTexts);
+    const detected = await detectMemoryPrinciples(trimmed, existingTexts);
 
     if (!detected || detected.length === 0) return [];
 
@@ -309,4 +303,3 @@ export async function learnMemoryFromUserMessage(
     return [];
   }
 }
-

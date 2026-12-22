@@ -14,10 +14,11 @@ import {
 import type { ShoppingListItem } from "../../types/firestore/shoppingListItemType";
 import type { Product } from "../../types/firestore/productType";
 import { getProductsByPantry } from "./products";
-import { findPantryMatch } from "../utils/ingredientMatcher";
-import { getFoodIcon } from "../utils/foodIcons";
+import { findPantryMatch } from "@/lib/domain/ingredientMatcher";
+import { getFoodIcon } from "@/lib/domain/foodIcons";
 
-// Helper per notificare i componenti dell'aggiornamento
+const BATCH_CHUNK_SIZE = 450;
+
 function dispatchShoppingListEvents(includeInventory = false) {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("shopping-list-updated"));
@@ -27,21 +28,33 @@ function dispatchShoppingListEvents(includeInventory = false) {
   }
 }
 
-// Aggiunge un prodotto esistente dell'inventario alla lista della spesa, evitando duplicati
-export async function addProductToShoppingList(
-  product: Product
-): Promise<string> {
+async function commitOpsInChunks(
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += BATCH_CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + BATCH_CHUNK_SIZE)) {
+      op(batch);
+    }
+    await batch.commit();
+  }
+}
+
+export async function addProductToShoppingList(product: Product): Promise<string> {
   if (!product.productId) {
     throw new Error("Il prodotto deve avere un ID per essere aggiunto alla lista della spesa.");
   }
+  if (!product.productPantryId) {
+    throw new Error("Il prodotto deve appartenere a una dispensa valida.");
+  }
 
-  // Verifica se esiste già un elemento nella lista della spesa per questo prodotto
   let existingItemId: string | null = null;
   const duplicateItemIds: string[] = [];
 
   try {
     const q = query(
       collection(db, "shoppingListItems"),
+      where("listItemPantryId", "==", product.productPantryId),
       where("listItemProductId", "==", product.productId)
     );
     const snapshot = await getDocs(q);
@@ -61,15 +74,17 @@ export async function addProductToShoppingList(
 
   if (existingItemId) {
     targetItemId = existingItemId;
-    const shoppingListRef = doc(db, "shoppingListItems", existingItemId);
-    batch.update(shoppingListRef, {
+    batch.update(doc(db, "shoppingListItems", existingItemId), {
       listItemName: product.productName,
       listItemPantryId: product.productPantryId,
       listItemStatus: "toBuy",
+      listItemReservedBy: null,
+      listItemReservedAt: null,
+      listItemPurchasedBy: null,
+      listItemPurchasedAt: null,
       listItemUpdatedAt: serverTimestamp(),
     });
 
-    // Rimuove eventuali duplicati rimasti orfani
     for (const dupId of duplicateItemIds) {
       batch.delete(doc(db, "shoppingListItems", dupId));
     }
@@ -89,9 +104,7 @@ export async function addProductToShoppingList(
     batch.set(shoppingListRef, newListItem);
   }
 
-  // Aggiornamento del prodotto nell'inventario
-  const productRef = doc(db, "products", product.productId);
-  batch.update(productRef, {
+  batch.update(doc(db, "products", product.productId), {
     addToShoppingList: true,
     productShoppingListItemId: targetItemId,
     productUpdatedAt: serverTimestamp(),
@@ -103,10 +116,7 @@ export async function addProductToShoppingList(
   return targetItemId;
 }
 
-// Rimuove un prodotto dell'inventario dalla lista della spesa in modo fail-safe
-export async function removeProductFromShoppingList(
-  product: Product
-): Promise<void> {
+export async function removeProductFromShoppingList(product: Product): Promise<void> {
   if (!product.productId) {
     throw new Error("Il prodotto deve avere un ID.");
   }
@@ -114,32 +124,31 @@ export async function removeProductFromShoppingList(
   const batch = writeBatch(db);
   const deletedItemIds = new Set<string>();
 
-  // 1. Se il prodotto ha un ID associato, aggiungilo al batch di cancellazione
   if (product.productShoppingListItemId) {
     deletedItemIds.add(product.productShoppingListItemId);
     batch.delete(doc(db, "shoppingListItems", product.productShoppingListItemId));
   }
 
-  // 2. Cerca per sicurezza qualsiasi elemento in shoppingListItems collegato a questo productId
-  try {
-    const q = query(
-      collection(db, "shoppingListItems"),
-      where("listItemProductId", "==", product.productId)
-    );
-    const snapshot = await getDocs(q);
-    snapshot.forEach((itemDoc) => {
-      if (!deletedItemIds.has(itemDoc.id)) {
-        deletedItemIds.add(itemDoc.id);
-        batch.delete(itemDoc.ref);
-      }
-    });
-  } catch (error) {
-    console.warn("Impossibile recuperare elementi orfani della lista della spesa:", error);
+  if (product.productPantryId) {
+    try {
+      const q = query(
+        collection(db, "shoppingListItems"),
+        where("listItemPantryId", "==", product.productPantryId),
+        where("listItemProductId", "==", product.productId)
+      );
+      const snapshot = await getDocs(q);
+      snapshot.forEach((itemDoc) => {
+        if (!deletedItemIds.has(itemDoc.id)) {
+          deletedItemIds.add(itemDoc.id);
+          batch.delete(itemDoc.ref);
+        }
+      });
+    } catch (error) {
+      console.warn("Impossibile recuperare elementi orfani della lista della spesa:", error);
+    }
   }
 
-  // 3. Reset sicuro e garantito dello stato del prodotto nell'inventario
-  const productRef = doc(db, "products", product.productId);
-  batch.update(productRef, {
+  batch.update(doc(db, "products", product.productId), {
     addToShoppingList: false,
     productShoppingListItemId: null,
     productUpdatedAt: serverTimestamp(),
@@ -149,21 +158,18 @@ export async function removeProductFromShoppingList(
   dispatchShoppingListEvents(true);
 }
 
-// Elimina un elemento dalla lista della spesa SENZA eliminare il prodotto in dispensa.
-// Se il prodotto esiste in dispensa, disattiva il carrello (addToShoppingList: false).
 export async function deleteShoppingListItem(
   listItemId: string,
   productId?: string | null,
   pantryId?: string | null
 ): Promise<void> {
-  const batch = writeBatch(db);
-  batch.delete(doc(db, "shoppingListItems", listItemId));
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  ops.push((batch) => batch.delete(doc(db, "shoppingListItems", listItemId)));
 
   let targetProductId = productId;
   let targetPantryId = pantryId;
   let didUpdateInventory = false;
 
-  // Se l'ID prodotto o della dispensa non è passato esplicitamente, controlliamo il documento della lista
   if (!targetProductId || !targetPantryId) {
     try {
       const itemSnap = await getDoc(doc(db, "shoppingListItems", listItemId));
@@ -177,18 +183,21 @@ export async function deleteShoppingListItem(
     }
   }
 
-  // 1. Aggiorna il prodotto principale associato
   if (targetProductId) {
     const productRef = doc(db, "products", targetProductId);
-    batch.update(productRef, {
-      addToShoppingList: false,
-      productShoppingListItemId: null,
-      productUpdatedAt: serverTimestamp(),
-    });
-    didUpdateInventory = true;
+    const prodSnap = await getDoc(productRef);
+    if (prodSnap.exists()) {
+      ops.push((batch) =>
+        batch.update(productRef, {
+          addToShoppingList: false,
+          productShoppingListItemId: null,
+          productUpdatedAt: serverTimestamp(),
+        })
+      );
+      didUpdateInventory = true;
+    }
   }
 
-  // 2. Controllo prodotti correlati nella STESSA dispensa (rispetta rigidamente le regole di sicurezza Firestore)
   if (targetPantryId) {
     try {
       const q = query(
@@ -199,11 +208,13 @@ export async function deleteShoppingListItem(
       const snap = await getDocs(q);
       snap.forEach((pDoc) => {
         if (pDoc.id !== targetProductId) {
-          batch.update(pDoc.ref, {
-            addToShoppingList: false,
-            productShoppingListItemId: null,
-            productUpdatedAt: serverTimestamp(),
-          });
+          ops.push((batch) =>
+            batch.update(pDoc.ref, {
+              addToShoppingList: false,
+              productShoppingListItemId: null,
+              productUpdatedAt: serverTimestamp(),
+            })
+          );
           didUpdateInventory = true;
         }
       });
@@ -212,11 +223,10 @@ export async function deleteShoppingListItem(
     }
   }
 
-  await batch.commit();
+  await commitOpsInChunks(ops);
   dispatchShoppingListEvents(didUpdateInventory);
 }
 
-// Recupera tutti gli elementi della lista della spesa per una specifica dispensa
 export async function getShoppingListItemsByPantry(pantryId: string): Promise<ShoppingListItem[]> {
   const q = query(
     collection(db, "shoppingListItems"),
@@ -226,14 +236,13 @@ export async function getShoppingListItemsByPantry(pantryId: string): Promise<Sh
   const querySnapshot = await getDocs(q);
   const items: ShoppingListItem[] = [];
 
-  querySnapshot.forEach((doc) => {
-    items.push({ listItemId: doc.id, ...doc.data() } as ShoppingListItem);
+  querySnapshot.forEach((docSnap) => {
+    items.push({ listItemId: docSnap.id, ...docSnap.data() } as ShoppingListItem);
   });
 
   return items;
 }
 
-// Aggiorna lo stato di un elemento nella lista della spesa
 export async function updateShoppingListItemStatus(
   listItemId: string,
   newStatus: ShoppingListItem["listItemStatus"],
@@ -245,19 +254,25 @@ export async function updateShoppingListItemStatus(
     listItemUpdatedAt: serverTimestamp(),
   };
 
-  if (newStatus === "reserved" && memberName) {
-    updateData.listItemReservedBy = memberName;
+  if (newStatus === "reserved") {
+    updateData.listItemReservedBy = memberName || "Membro";
     updateData.listItemReservedAt = serverTimestamp();
-  } else if (newStatus === "purchased" && memberName) {
-    updateData.listItemPurchasedBy = memberName;
+    updateData.listItemPurchasedBy = null;
+    updateData.listItemPurchasedAt = null;
+  } else if (newStatus === "purchased") {
+    updateData.listItemPurchasedBy = memberName || "Membro";
     updateData.listItemPurchasedAt = serverTimestamp();
+  } else {
+    updateData.listItemReservedBy = null;
+    updateData.listItemReservedAt = null;
+    updateData.listItemPurchasedBy = null;
+    updateData.listItemPurchasedAt = null;
   }
 
   await updateDoc(itemRef, updateData);
   dispatchShoppingListEvents(false);
 }
 
-// Aggiorna o rimuove la nota di un elemento nella lista della spesa
 export async function updateShoppingListItemNote(
   listItemId: string,
   note: string | null
@@ -271,7 +286,6 @@ export async function updateShoppingListItemNote(
   dispatchShoppingListEvents(false);
 }
 
-// Helper per determinare la categoria di un alimento se non specificata
 function guessFoodCategory(itemName: string): string {
   const name = itemName.toLowerCase();
 
@@ -288,15 +302,13 @@ function guessFoodCategory(itemName: string): string {
   return "Altro";
 }
 
-// Aggiunge un alimento alla lista della spesa mantenendo la correlazione stretta con la dispensa
-// Se l'alimento esiste già in dispensa, collega quello esistente e attiva il carrello.
-// Se non esiste, crea la nuova scheda prodotto in dispensa a quantità 0 con il carrello attivo.
 export async function addRawItemToShoppingList(
   pantryId: string,
   itemName: string,
   options?: {
     category?: string;
     unit?: string;
+    existingProducts?: Product[];
   }
 ): Promise<string> {
   const cleanName = itemName.trim();
@@ -304,22 +316,20 @@ export async function addRawItemToShoppingList(
     throw new Error("Il nome dell'alimento non può essere vuoto.");
   }
 
-  // 1. Recupera i prodotti attuali della dispensa per verificare se l'alimento esiste già
-  let existingProducts: Product[] = [];
-  try {
-    existingProducts = await getProductsByPantry(pantryId);
-  } catch (err) {
-    console.warn("Impossibile recuperare i prodotti per il matching:", err);
+  let existingProducts: Product[] = options?.existingProducts ?? [];
+  if (!options?.existingProducts) {
+    try {
+      existingProducts = await getProductsByPantry(pantryId);
+    } catch (err) {
+      console.warn("Impossibile recuperare i prodotti per il matching:", err);
+    }
   }
 
-  // 2. Controllo matching semantico (singolare/plurale, sinonimi)
   const match = findPantryMatch(cleanName, existingProducts);
   if (match.matched && match.matchedProduct && match.matchedProduct.productId) {
-    // Il prodotto esiste già in dispensa: lo colleghiamo e accendiamo il carrello
     return await addProductToShoppingList(match.matchedProduct);
   }
 
-  // 3. Il prodotto non esiste ancora in dispensa: creiamo sia la scheda a quantità 0 che l'elemento nella spesa
   const category = options?.category || guessFoodCategory(cleanName);
   const unit = options?.unit || "pz";
   const icon = getFoodIcon(cleanName, category);
@@ -361,8 +371,162 @@ export async function addRawItemToShoppingList(
 }
 
 /**
- * Elimina tutti gli elementi acquistati (purchased) dalla lista della spesa per una dispensa
+ * Aggiunge in batch più articoli alla lista della spesa evitando N+1 query Firestore.
  */
+export async function addRawItemsBatchToShoppingList(
+  pantryId: string,
+  items: Array<{ name: string; category?: string; unit?: string }>,
+  existingProductsOverride?: Product[]
+): Promise<string[]> {
+  const cleanItems = items
+    .map((it) => ({ ...it, name: it.name.trim() }))
+    .filter((it) => it.name.length > 0);
+  if (cleanItems.length === 0) return [];
+
+  const [existingProducts, existingShoppingItems] = await Promise.all([
+    existingProductsOverride
+      ? Promise.resolve(existingProductsOverride)
+      : getProductsByPantry(pantryId),
+    getShoppingListItemsByPantry(pantryId),
+  ]);
+
+  const shoppingByProductId = new Map<string, ShoppingListItem>();
+  for (const sItem of existingShoppingItems) {
+    if (sItem.listItemProductId && !shoppingByProductId.has(sItem.listItemProductId)) {
+      shoppingByProductId.set(sItem.listItemProductId, sItem);
+    }
+  }
+
+  const mutableProducts: Product[] = [...existingProducts];
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const createdIds: string[] = [];
+
+  for (const it of cleanItems) {
+    const match = findPantryMatch(it.name, mutableProducts);
+    if (match.matched && match.matchedProduct?.productId) {
+      const prod = match.matchedProduct;
+      const existingListItem = shoppingByProductId.get(prod.productId!);
+
+      if (existingListItem) {
+        createdIds.push(existingListItem.listItemId);
+        ops.push((batch) => {
+          batch.update(doc(db, "shoppingListItems", existingListItem.listItemId), {
+            listItemName: prod.productName,
+            listItemStatus: "toBuy",
+            listItemReservedBy: null,
+            listItemReservedAt: null,
+            listItemPurchasedBy: null,
+            listItemPurchasedAt: null,
+            listItemUpdatedAt: serverTimestamp(),
+          });
+          batch.update(doc(db, "products", prod.productId!), {
+            addToShoppingList: true,
+            productShoppingListItemId: existingListItem.listItemId,
+            productUpdatedAt: serverTimestamp(),
+          });
+        });
+      } else {
+        const listRef = doc(collection(db, "shoppingListItems"));
+        createdIds.push(listRef.id);
+        const newListItem: ShoppingListItem = {
+          listItemId: listRef.id,
+          listItemPantryId: pantryId,
+          listItemName: prod.productName,
+          listItemProductId: prod.productId,
+          listItemStatus: "toBuy",
+          listItemCreatedAt: serverTimestamp() as Timestamp,
+        };
+        shoppingByProductId.set(prod.productId!, newListItem);
+        ops.push((batch) => {
+          batch.set(listRef, newListItem);
+          batch.update(doc(db, "products", prod.productId!), {
+            addToShoppingList: true,
+            productShoppingListItemId: listRef.id,
+            productUpdatedAt: serverTimestamp(),
+          });
+        });
+      }
+      continue;
+    }
+
+    const category = it.category || guessFoodCategory(it.name);
+    const unit = it.unit || "pz";
+    const icon = getFoodIcon(it.name, category);
+    const productRef = doc(collection(db, "products"));
+    const listRef = doc(collection(db, "shoppingListItems"));
+    createdIds.push(listRef.id);
+
+    const newProduct: Product = {
+      productId: productRef.id,
+      productName: it.name,
+      productQuantity: 0,
+      productUnitOfMeasure: unit,
+      productCategory: category,
+      productIcon: icon,
+      addToShoppingList: true,
+      productShoppingListItemId: listRef.id,
+      productPantryId: pantryId,
+      productCreatedAt: serverTimestamp() as Timestamp,
+      productUpdatedAt: serverTimestamp() as Timestamp,
+    };
+
+    const newListItem: ShoppingListItem = {
+      listItemId: listRef.id,
+      listItemPantryId: pantryId,
+      listItemName: it.name,
+      listItemProductId: productRef.id,
+      listItemStatus: "toBuy",
+      listItemCreatedAt: serverTimestamp() as Timestamp,
+    };
+
+    mutableProducts.push(newProduct);
+    shoppingByProductId.set(productRef.id, newListItem);
+
+    ops.push((batch) => {
+      batch.set(productRef, newProduct);
+      batch.set(listRef, newListItem);
+    });
+  }
+
+  await commitOpsInChunks(ops);
+  dispatchShoppingListEvents(true);
+  return createdIds;
+}
+
+async function deleteShoppingQueryDocsWithProductCheck(
+  docs: Array<{ id: string; ref: any; data: () => ShoppingListItem }>
+): Promise<number> {
+  if (docs.length === 0) return 0;
+
+  const productIds = Array.from(
+    new Set(docs.map((d) => d.data().listItemProductId).filter((id): id is string => Boolean(id)))
+  );
+  const existingProductIds = new Set<string>();
+  const productSnaps = await Promise.all(productIds.map((pid) => getDoc(doc(db, "products", pid))));
+  productSnaps.forEach((s) => {
+    if (s.exists()) existingProductIds.add(s.id);
+  });
+
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  for (const itemDoc of docs) {
+    const data = itemDoc.data();
+    ops.push((batch) => batch.delete(itemDoc.ref));
+    if (data.listItemProductId && existingProductIds.has(data.listItemProductId)) {
+      ops.push((batch) =>
+        batch.update(doc(db, "products", data.listItemProductId!), {
+          addToShoppingList: false,
+          productShoppingListItemId: null,
+          productUpdatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+
+  await commitOpsInChunks(ops);
+  dispatchShoppingListEvents(true);
+  return docs.length;
+}
+
 export async function deleteCompletedShoppingListItems(pantryId: string): Promise<number> {
   if (!pantryId) return 0;
   try {
@@ -372,33 +536,15 @@ export async function deleteCompletedShoppingListItems(pantryId: string): Promis
       where("listItemStatus", "==", "purchased")
     );
     const snap = await getDocs(q);
-    if (snap.empty) return 0;
-
-    const batch = writeBatch(db);
-    snap.docs.forEach((itemDoc) => {
-      const data = itemDoc.data() as ShoppingListItem;
-      batch.delete(itemDoc.ref);
-      if (data.listItemProductId) {
-        batch.update(doc(db, "products", data.listItemProductId), {
-          addToShoppingList: false,
-          productShoppingListItemId: null,
-          productUpdatedAt: serverTimestamp(),
-        });
-      }
-    });
-
-    await batch.commit();
-    dispatchShoppingListEvents(true);
-    return snap.size;
+    return await deleteShoppingQueryDocsWithProductCheck(
+      snap.docs.map((d) => ({ id: d.id, ref: d.ref, data: () => d.data() as ShoppingListItem }))
+    );
   } catch (err) {
     console.error("Errore eliminazione elementi acquistati:", err);
     throw err;
   }
 }
 
-/**
- * Svuota completamente la lista della spesa per una dispensa
- */
 export async function clearAllShoppingListItems(pantryId: string): Promise<number> {
   if (!pantryId) return 0;
   try {
@@ -407,29 +553,11 @@ export async function clearAllShoppingListItems(pantryId: string): Promise<numbe
       where("listItemPantryId", "==", pantryId)
     );
     const snap = await getDocs(q);
-    if (snap.empty) return 0;
-
-    const batch = writeBatch(db);
-    snap.docs.forEach((itemDoc) => {
-      const data = itemDoc.data() as ShoppingListItem;
-      batch.delete(itemDoc.ref);
-      if (data.listItemProductId) {
-        batch.update(doc(db, "products", data.listItemProductId), {
-          addToShoppingList: false,
-          productShoppingListItemId: null,
-          productUpdatedAt: serverTimestamp(),
-        });
-      }
-    });
-
-    await batch.commit();
-    dispatchShoppingListEvents(true);
-    return snap.size;
+    return await deleteShoppingQueryDocsWithProductCheck(
+      snap.docs.map((d) => ({ id: d.id, ref: d.ref, data: () => d.data() as ShoppingListItem }))
+    );
   } catch (err) {
     console.error("Errore svuotamento totale lista della spesa:", err);
     throw err;
   }
 }
-
-
-

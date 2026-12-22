@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { WeeklyMealPlan } from "@/types/firestore/mealPlanType";
 import type { Product } from "@/types/firestore/productType";
-import { addRawItemToShoppingList } from "@/lib/firestore/shoppingList";
+import { addRawItemsBatchToShoppingList } from "@/lib/firestore/shoppingList";
 
 interface WeeklyShoppingReviewModalProps {
   isOpen: boolean;
@@ -163,12 +163,13 @@ export const WeeklyShoppingReviewModal: React.FC<WeeklyShoppingReviewModalProps>
     try {
       const itemsToAdd = aggregatedIngredients.filter((i) => selectedIds.has(i.id));
 
-      for (const item of itemsToAdd) {
-        const qtyLabel = item.quantities.length > 0 ? item.quantities.join(", ") : undefined;
-        await addRawItemToShoppingList(pantryId, item.name, {
-          unit: qtyLabel,
-        });
-      }
+      await addRawItemsBatchToShoppingList(
+        pantryId,
+        itemsToAdd.map((item) => ({
+          name: item.name,
+          unit: item.quantities.length > 0 ? item.quantities.join(", ") : undefined,
+        }))
+      );
 
       setSuccessCount(itemsToAdd.length);
       window.dispatchEvent(new Event("shopping-list-updated"));

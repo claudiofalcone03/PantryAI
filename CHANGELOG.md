@@ -4,9 +4,31 @@ Tutte le modifiche rilevanti a questo progetto sono documentate in questo file s
 
 ---
 
-## [Unreleased] - In Sviluppo (Ramo `dev`)
+## [Unreleased] - In Sviluppo (Ramo `dev-v2`)
 
 ### Added
+- **REST API `/api/v1/*` Uniformi (PWA + futura app iOS SwiftUI)**: Nuovi endpoint autenticati con envelope `{ ok, data | error }` per gestione dispense (`join`, `DELETE`, `members/remove`, `members/role`), AI Genkit (`vision`, `voice-dictation`, `copilot`, `recipes`, `meal-plan`, `live-token`), gestione token MCP (`GET/POST/DELETE /api/v1/mcp/token`) e notifiche test (`/api/v1/notifications/test`). Contratto completo in [`docs/ai/API_CONTRACT.md`](docs/ai/API_CONTRACT.md).
+- **Pure Domain Layer (`lib/domain/`)**: Moduli TypeScript puri (zero dipendenze Firebase/Next/React) per date locali/DST-safe/ISO-week (`dates.ts`), calcolo scadenze e reset quantità zero (`expiry.ts`), matching ingredienti con guardie dietetiche (`ingredientMatcher.ts`), parsing ricette (`recipeParser.ts`) e lookup emoji deterministico (`foodIcons.ts`).
+- **Suite Test Automatizzata & Migrazione Firestore v2**: Nuovi unit test (`tests/domain.test.ts`, `tests/server-helpers.test.ts`, `tests/mcp-protocol.test.ts`, 31/31 verdi), suite Genkit estesa a 12/12 flussi (`scripts/test-genkit-flows.mjs`), schedule cron statico in [`vercel.json`](vercel.json) e script di migrazione [`scripts/migrate-firestore-v2.ts`](scripts/migrate-firestore-v2.ts).
+- **Server MCP Modulare Canonico (`lib/mcp/` + `scripts/mcp-stdio.ts`)**: 31 tool modulari condivisi tra `/api/mcp` e runner stdio, supporto completo a `resources/read` e `prompts/get`, header CORS e gestione errori `isError: true`.
+
+### Changed
+- **Persistenza Offline Single-Layer**: Rimossa la cache IndexedDB custom parallela (`lib/offline/`); PantryAI utilizza esclusivamente Firestore `persistentLocalCache` nativo per prevenire conflitti split-brain.
+- **Modularizzazione Genkit AI & Gemini Live**: Flussi suddivisi in `lib/genkit/flows/*` con `safeAiGenerate` unificato (`output: { format: "json" }`, `thinkingLevel: "MINIMAL"` su `gemini-3*`, fallback automatico 429/5xx/timeout) e propagazione obbligatoria di `userDietaryContext`. `GeminiLiveClient` aggiornato con `primeAudio()` sincrono, gestione `serverTurnActive` post barge-in e invio audio tramite `realtimeInput.audio`.
+- **Aggiornamento Dipendenze Principali**: Upgrade di `next` e `eslint-config-next` a `16.5.3`, `zod` a `^3.25.0`, `@modelcontextprotocol/sdk` a `^1.32.3` e aggiunta di `tsx` per test e CLI.
+- **Affidabilità Action Card & Notifiche**: Le Action Card dell'assistente non vengono più marcate `"applied"` senza una scrittura reale; corretto il percorso icona notifiche (`/icon-192x192.png`) e aggiunta compatibilità dual-platform Web Push + APNs.
+
+### Security
+- **Autenticazione Obbligatoria & Ephemeral Tokens**: Validazione Bearer Firebase ID Token su tutti gli endpoint `/api/v1/*` e `/api/notifications/test` in dev e prod (`uid` derivato solo dal token). Gemini Live migra a **Ephemeral Tokens** (`v1alpha/auth_tokens` → `BidiGenerateContentConstrained`) senza esporre `GEMINI_API_KEY`.
+- **Token MCP con Hash SHA-256**: I token MCP vengono salvati esclusivamente come hash SHA-256 nella collezione privata server-only `mcpTokens/{tokenHash}` (inaccessibile ai client via rules).
+- **Cron Fail-Closed & Telemetria Protetta**: `/api/cron/check-expirations` richiede sempre `Bearer ${CRON_SECRET}` e non espone PII (`email`/`userId`); `/api/log-performance` genera timestamp solo lato server, sanitizza ogni campo CSV contro formula injection e usa apertura file atomica (`wx`).
+- **Hardening `firestore.rules` & Vision Guardrails**: Regole Firestore v2 validate (`pantryMemberIds`, `mcpTokens` server-only, default-deny). Guardie SSRF, whitelist MIME e limite `4.5 MB` su `analyzeImageProductsFlow`.
+- **Matching Ingredienti Sicuro per Allergie**: `Latte Intero` non può più matchare `Latte di soia` o `Latte senza lattosio`; rimossi i fallback `.includes()` grezzi in `voiceDictationParserFlow`.
+
+### Removed
+- Rimossi `lib/offline/`, `lib/mcp/tools.ts`, `scripts/mcp-server.cjs`, `scripts/mcp-server.mjs`, `scripts/import.ts`, `app/(test)/`, `brag-output/`, CSV telemetria tracciati e symlink rotti.
+
+### Added (Precedenti)
 - **Fotocamera e Scanner Dual-Mode**: Supporto a doppia modalità (Barcode standard vs Foto con IA) in [`BarcodeScannerPopup`](components/popups/BarcodeScannerPopup.tsx).
 - **Controlli Hardware Fotocamera**: Supporto a torcia (`torch`) su dispositivi compatibili e switch rapido tra fotocamera posteriore e frontale.
 - **Feedback Sensoriale Avanzato**: Segnale sonoro sintetizzato in real-time tramite Web Audio API (senza asset audio esterni), vibrazione aptica (`navigator.vibrate`) e mirino con scansione laser verde animata.

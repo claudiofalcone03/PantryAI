@@ -25,7 +25,6 @@ const BarcodeScannerPopup = dynamic(
   { ssr: false }
 );
 import { Search, Plus, Camera, Trash2 } from "lucide-react";
-import { saveCachedProducts, getCachedProducts, saveCachedShoppingItems, getCachedShoppingItems } from "@/lib/offline/indexedDb";
 import { CATEGORY_FALLBACK_EMOJIS } from "@/lib/utils/foodIcons";
 
 export default function ListaSpesaPage() {
@@ -66,29 +65,14 @@ export default function ListaSpesaPage() {
         setPantryCategories(data.pantryCategories?.length ? data.pantryCategories : DEFAULT_PANTRY_CATEGORIES);
       }
 
-      // Caricamento prodotti e lista spesa in parallelo con supporto offline-first
-      try {
-        const [fetchedProducts, fetchedListItems] = await Promise.all([
-          getProductsByPantry(pantryIdToFetch),
-          getShoppingListItemsByPantry(pantryIdToFetch)
-        ]);
+      // Caricamento prodotti e lista spesa in parallelo (offline gestito nativamente da Firestore persistentLocalCache)
+      const [fetchedProducts, fetchedListItems] = await Promise.all([
+        getProductsByPantry(pantryIdToFetch),
+        getShoppingListItemsByPantry(pantryIdToFetch),
+      ]);
 
-        setProducts(fetchedProducts);
-        setListItems(fetchedListItems);
-
-        await Promise.all([
-          saveCachedProducts(pantryIdToFetch, fetchedProducts),
-          saveCachedShoppingItems(pantryIdToFetch, fetchedListItems),
-        ]);
-      } catch (loadErr) {
-        console.warn("[PantryAI] Errore rete caricamento spesa, recupero da cache offline IndexedDB...", loadErr);
-        const [cachedProducts, cachedItems] = await Promise.all([
-          getCachedProducts(pantryIdToFetch),
-          getCachedShoppingItems(pantryIdToFetch),
-        ]);
-        if (cachedProducts && cachedProducts.length > 0) setProducts(cachedProducts);
-        if (cachedItems && cachedItems.length > 0) setListItems(cachedItems);
-      }
+      setProducts(fetchedProducts);
+      setListItems(fetchedListItems);
     } catch (error) {
       console.error("Errore caricamento lista della spesa:", error);
     } finally {

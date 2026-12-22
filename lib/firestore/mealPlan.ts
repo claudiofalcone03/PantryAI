@@ -3,94 +3,26 @@ import {
   doc,
   getDoc,
   setDoc,
+  runTransaction,
   serverTimestamp,
-  Timestamp,
   deleteDoc,
 } from "firebase/firestore";
 import type {
   WeeklyMealPlan,
-  DayMealPlan,
   MealSlotType,
   MealSlotItem,
 } from "@/types/firestore/mealPlanType";
-
-const DAY_NAMES_IT = [
-  "Domenica",
-  "Lunedì",
-  "Martedì",
-  "Mercoledì",
-  "Giovedì",
-  "Venerdì",
-  "Sabato",
-];
+import { getIsoWeekInfo } from "@/lib/domain/dates";
 
 /**
- * Calcola l'ID settimana ISO (es. "2026-W41") e gli estremi Lunedì-Domenica
+ * Calcola l'ID settimana ISO (es. "2026-W01") e gli estremi Lunedì-Domenica.
  */
-export function getWeekInfo(baseDate: Date = new Date()): {
-  weekId: string;
-  startDate: string; // YYYY-MM-DD Lunedì
-  endDate: string; // YYYY-MM-DD Domenica
-  days: { dateStr: string; dayName: string; isToday: boolean }[];
-} {
-  const d = new Date(baseDate);
-  const day = d.getDay();
-  // Calcola la distanza da Lunedì (1). Se è Domenica (0), la distanza è -6 giorni.
-  const diffToMonday = day === 0 ? -6 : 1 - day;
-
-  const monday = new Date(d);
-  monday.setDate(d.getDate() + diffToMonday);
-  monday.setHours(0, 0, 0, 0);
-
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-  sunday.setHours(23, 59, 59, 999);
-
-  // Calcolo ISO Week Number
-  const target = new Date(monday.valueOf());
-  const dayNr = (monday.getDay() + 6) % 7;
-  target.setDate(target.getDate() - dayNr + 3);
-  const firstThursday = target.valueOf();
-  target.setMonth(0, 1);
-  if (target.getDay() !== 4) {
-    target.setMonth(0, 1 + ((4 - target.getDay() + 7) % 7));
-  }
-  const weekNumber = 1 + Math.ceil((firstThursday - target.valueOf()) / 604800000);
-  const year = monday.getFullYear();
-  const weekId = `${year}-W${String(weekNumber).padStart(2, "0")}`;
-
-  const formatDate = (date: Date) => {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, "0");
-    const dayStr = String(date.getDate()).padStart(2, "0");
-    return `${y}-${m}-${dayStr}`;
-  };
-
-  const todayStr = formatDate(new Date());
-
-  const days: { dateStr: string; dayName: string; isToday: boolean }[] = [];
-  for (let i = 0; i < 7; i++) {
-    const curr = new Date(monday);
-    curr.setDate(monday.getDate() + i);
-    const dateStr = formatDate(curr);
-    const dayName = DAY_NAMES_IT[curr.getDay()];
-    days.push({
-      dateStr,
-      dayName,
-      isToday: dateStr === todayStr,
-    });
-  }
-
-  return {
-    weekId,
-    startDate: formatDate(monday),
-    endDate: formatDate(sunday),
-    days,
-  };
+export function getWeekInfo(baseDate: Date = new Date()) {
+  return getIsoWeekInfo(baseDate);
 }
 
 /**
- * Recupera il piano pasti della settimana specificata per l'utente
+ * Recupera il piano pasti della settimana specificata per l'utente.
  */
 export async function getWeeklyMealPlan(
   userId: string,
@@ -101,11 +33,7 @@ export async function getWeeklyMealPlan(
   try {
     const planRef = doc(db, "users", userId, "mealPlans", weekId);
     const snap = await getDoc(planRef);
-
-    if (!snap.exists()) {
-      return null;
-    }
-
+    if (!snap.exists()) return null;
     return snap.data() as WeeklyMealPlan;
   } catch (err) {
     console.warn("[getWeeklyMealPlan] Errore recupero piano pasti:", err);
@@ -114,7 +42,7 @@ export async function getWeeklyMealPlan(
 }
 
 /**
- * Assegna o elimina un pasto in uno slot della settimana
+ * Assegna o elimina un pasto in uno slot della settimana usando runTransaction.
  */
 export async function saveMealSlot(
   userId: string,
@@ -129,25 +57,21 @@ export async function saveMealSlot(
   if (!userId || !weekId || !dateStr) return;
 
   const planRef = doc(db, "users", userId, "mealPlans", weekId);
-  const snap = await getDoc(planRef);
 
-  let planData: WeeklyMealPlan;
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(planRef);
+    const planData: WeeklyMealPlan = snap.exists()
+      ? (snap.data() as WeeklyMealPlan)
+      : {
+          weekId,
+          userId,
+          startDate,
+          endDate,
+          days: {},
+        };
 
-  if (snap.exists()) {
-    planData = snap.data() as WeeklyMealPlan;
-  } else {
-    planData = {
-      weekId,
-      userId,
-      startDate,
-      endDate,
-      days: {},
-    };
-  }
-
-  if (!planData.days) planData.days = {};
-  if (!planData.days[dateStr]) {
-    planData.days[dateStr] = {
+    const nextDays = { ...(planData.days || {}) };
+    const existingDay = nextDays[dateStr] || {
       date: dateStr,
       dayName,
       slots: {
@@ -157,23 +81,27 @@ export async function saveMealSlot(
         cena: null,
       },
     };
-  }
 
-  // Assegna o cancella lo slot
-  planData.days[dateStr].slots[slotType] = item;
+    nextDays[dateStr] = {
+      ...existingDay,
+      dayName: existingDay.dayName || dayName,
+      slots: {
+        ...existingDay.slots,
+        [slotType]: item,
+      },
+    };
 
-  await setDoc(
-    planRef,
-    {
+    tx.set(planRef, {
       ...planData,
+      days: nextDays,
       updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+      ...(snap.exists() ? {} : { createdAt: serverTimestamp() }),
+    });
+  });
 }
 
 /**
- * Salva un intero piano settimanale (es. generato dall'IA)
+ * Salva un intero piano settimanale sostituendo interamente il documento (senza merge residui).
  */
 export async function saveFullWeeklyMealPlan(
   userId: string,
@@ -182,23 +110,17 @@ export async function saveFullWeeklyMealPlan(
   if (!userId || !weekPlan.weekId) return;
 
   const planRef = doc(db, "users", userId, "mealPlans", weekPlan.weekId);
-  await setDoc(
-    planRef,
-    {
-      ...weekPlan,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  await setDoc(planRef, {
+    ...weekPlan,
+    userId,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 /**
- * Resetta tutti i pasti di una settimana
+ * Resetta tutti i pasti di una settimana.
  */
-export async function clearWeeklyMealPlan(
-  userId: string,
-  weekId: string
-): Promise<void> {
+export async function clearWeeklyMealPlan(userId: string, weekId: string): Promise<void> {
   if (!userId || !weekId) return;
 
   const planRef = doc(db, "users", userId, "mealPlans", weekId);

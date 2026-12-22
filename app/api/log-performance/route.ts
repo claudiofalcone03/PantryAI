@@ -1,10 +1,28 @@
 import { NextResponse } from 'next/server';
-import { appendPerformanceData, isMetricCategory, isServerPerformanceLoggingEnabled, PerformanceData } from '@/lib/performance-logger';
+import {
+  appendPerformanceData,
+  isMetricCategory,
+  isServerPerformanceLoggingEnabled,
+  type PerformanceData,
+} from '@/lib/performance-logger';
+import { AuthError, verifyFirebaseBearerToken } from '@/lib/server/auth';
 
 export async function POST(request: Request) {
   // Se disattivato da variabile d'ambiente, rispondi subito senza fare parsing o I/O
   if (!isServerPerformanceLoggingEnabled()) {
     return NextResponse.json({ success: true, disabled: true });
+  }
+
+  // In produzione con logging abilitato, richiedi Bearer token Firebase valido
+  if (process.env.NODE_ENV === 'production') {
+    try {
+      await verifyFirebaseBearerToken(request);
+    } catch (err) {
+      if (err instanceof AuthError) {
+        return NextResponse.json({ error: err.message }, { status: err.status });
+      }
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
   }
 
   try {
@@ -38,13 +56,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Malformed performance data attributes' }, { status: 400 });
     }
 
+    // Il timestamp viene generato esclusivamente lato server in appendPerformanceData
     await appendPerformanceData(category, {
-      name: perfData.name.slice(0, 100), // Limitazione lunghezza stringa
+      name: perfData.name.slice(0, 100),
       durationMs: perfData.durationMs,
       status: perfData.status,
-      timestamp: typeof perfData.timestamp === 'string' ? perfData.timestamp.slice(0, 50) : undefined,
-      payloadSize: typeof perfData.payloadSize === 'number' && Number.isFinite(perfData.payloadSize) ? perfData.payloadSize : undefined,
-      additionalInfo: typeof perfData.additionalInfo === 'string' ? perfData.additionalInfo.slice(0, 500) : undefined,
+      payloadSize:
+        typeof perfData.payloadSize === 'number' && Number.isFinite(perfData.payloadSize)
+          ? perfData.payloadSize
+          : undefined,
+      additionalInfo:
+        typeof perfData.additionalInfo === 'string'
+          ? perfData.additionalInfo.slice(0, 500)
+          : undefined,
     });
 
     return NextResponse.json({ success: true });

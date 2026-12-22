@@ -17,6 +17,12 @@ import type { MealSlotItem, MealSlotType } from "@/types/firestore/mealPlanType"
 import type { Recipe } from "@/types/firestore/recipeType";
 import { getUserRecipes, getPantrySharedRecipes } from "@/lib/firestore/recipes";
 import { generateSingleMealSuggestion } from "@/lib/genkit/genkit";
+import { auth } from "@/lib/firebase";
+import {
+  getDietaryPreferences,
+  getMemoryFacts,
+  formatUserDietAndMemoryContext,
+} from "@/lib/firestore/userMemory";
 
 interface AssignMealModalProps {
   isOpen: boolean;
@@ -194,11 +200,24 @@ export const AssignMealModal: React.FC<AssignMealModalProps> = ({
   const handleGenerateAi = async () => {
     setIsAiLoading(true);
     try {
+      let userDietaryContext = "";
+      const uid = auth.currentUser?.uid;
+      if (uid) {
+        try {
+          const [dietPrefs, activeFacts] = await Promise.all([
+            getDietaryPreferences(uid),
+            getMemoryFacts(uid, true),
+          ]);
+          userDietaryContext = formatUserDietAndMemoryContext(dietPrefs, activeFacts);
+        } catch {}
+      }
+
       const result = await generateSingleMealSuggestion(
         slotType,
         dayName,
         expiringProducts,
-        availableProducts
+        availableProducts,
+        userDietaryContext
       );
       if (result) {
         setAiSuggestion(result);

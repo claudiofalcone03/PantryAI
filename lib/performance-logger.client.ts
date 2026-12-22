@@ -1,6 +1,7 @@
 "use client";
 
 import type { MetricCategory, PerformanceData } from './performance-logger';
+import { auth } from './firebase';
 
 interface NetworkInformation {
   effectiveType?: string;
@@ -15,7 +16,10 @@ export const isPerformanceLoggingEnabled = (): boolean => {
   return lower === 'true' || lower === '1' || lower === 'on';
 };
 
-export const logClientPerformance = (category: MetricCategory, data: Omit<PerformanceData, 'timestamp'>) => {
+export const logClientPerformance = (
+  category: MetricCategory,
+  data: Omit<PerformanceData, 'timestamp'>
+) => {
   // Se disabilitato via variabile d'ambiente, esce immediatamente con zero overhead
   if (!isPerformanceLoggingEnabled()) {
     return;
@@ -33,19 +37,38 @@ export const logClientPerformance = (category: MetricCategory, data: Omit<Perfor
     }
   }
 
-  if (networkInfo) {
-    data.additionalInfo = data.additionalInfo 
-      ? `${data.additionalInfo} | ${networkInfo}` 
-      : networkInfo;
-  }
+  // Clona il payload per evitare mutazioni in-place dell'oggetto chiamante
+  const payload: Omit<PerformanceData, 'timestamp'> = {
+    ...data,
+    additionalInfo: networkInfo
+      ? data.additionalInfo
+        ? `${data.additionalInfo} | ${networkInfo}`
+        : networkInfo
+      : data.additionalInfo,
+  };
 
-  // Fire and forget
-  fetch('/api/log-performance', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ category, data }),
-    keepalive: true,
-  }).catch(() => {});
+  // Fire and forget con Bearer token best-effort
+  const send = async () => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    try {
+      const user = auth.currentUser;
+      if (user) {
+        const token = await user.getIdToken();
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+    } catch {
+      // Ignora errori recupero token per telemetria best-effort
+    }
+
+    await fetch('/api/log-performance', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ category, data: payload }),
+      keepalive: true,
+    });
+  };
+
+  send().catch(() => {});
 };
 
 export const withClientPerformanceTracking = async <T>(
@@ -63,14 +86,14 @@ export const withClientPerformanceTracking = async <T>(
     const result = await fn();
     const durationMs = performance.now() - start;
     const size = getPayloadSize ? getPayloadSize(result) : undefined;
-    
+
     logClientPerformance(category, {
       name,
       durationMs,
       status: 'success',
       payloadSize: size,
     });
-    
+
     return result;
   } catch (error: unknown) {
     const durationMs = performance.now() - start;
@@ -78,7 +101,7 @@ export const withClientPerformanceTracking = async <T>(
       name,
       durationMs,
       status: 'error',
-      additionalInfo: error instanceof Error ? error.message : 'Unknown error'
+      additionalInfo: error instanceof Error ? error.message : 'Unknown error',
     });
     throw error;
   }

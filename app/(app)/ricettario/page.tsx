@@ -117,6 +117,9 @@ export default function RicettarioPage() {
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.25);
+      osc.onended = () => {
+        ctx.close().catch(() => {});
+      };
     } catch {
       // Feedback opzionale
     }
@@ -175,7 +178,8 @@ export default function RicettarioPage() {
         quantita: `${p.productQuantity} ${p.productUnitOfMeasure || ""}`.trim(),
       }));
 
-      const ricettaText = await generateRecipeExpiration(mappedProducts);
+      const contextDiet = formatUserDietAndMemoryContext(userDietPrefs, userActiveFacts);
+      const ricettaText = await generateRecipeExpiration(mappedProducts, contextDiet);
       const parsed = await extractStructuredRecipe(ricettaText, true);
 
       const generated: Recipe[] = [
@@ -197,7 +201,7 @@ export default function RicettarioPage() {
     } finally {
       setLoadingAntiWaste(false);
     }
-  }, []);
+  }, [userDietPrefs, userActiveFacts]);
 
   // Inizializzazione dati pagina
   useEffect(() => {
@@ -282,13 +286,90 @@ export default function RicettarioPage() {
     setLiveStatus("connecting");
     setLiveError("");
 
+    // Sblocca AudioContext in modo sincrono nel gesture handler prima di qualsiasi await (iOS Safari)
+    const client = new GeminiLiveClient({}, {
+      onStatusChange: (newStatus) => {
+        setLiveStatus(newStatus);
+        if (newStatus === "connected") {
+          playChime("start");
+        }
+      },
+      onTranscript: (chunkText, speaker, isInterim) => {
+        setMessages((prev) => {
+          const targetRole = speaker === "chef" ? "ai" : "user";
+          const last = prev[prev.length - 1];
+
+          if (targetRole === "user") {
+            if (last && last.role === "user" && last.isLiveVoice && last.isInterim) {
+              return [
+                ...prev.slice(0, -1),
+                { ...last, content: chunkText, isInterim: !!isInterim },
+              ];
+            }
+            return [
+              ...prev,
+              {
+                role: "user",
+                content: chunkText,
+                isLiveVoice: true,
+                isInterim: !!isInterim,
+              },
+            ];
+          }
+
+          let basePrev = prev;
+          if (last && last.role === "user" && last.isInterim) {
+            basePrev = [
+              ...prev.slice(0, -1),
+              { ...last, isInterim: false },
+            ];
+          }
+
+          const updatedLast = basePrev[basePrev.length - 1];
+          if (updatedLast && updatedLast.role === "ai" && updatedLast.isLiveVoice) {
+            const needsSpace =
+              !updatedLast.content.endsWith(" ") &&
+              !chunkText.startsWith(" ") &&
+              !chunkText.startsWith(",") &&
+              !chunkText.startsWith(".");
+            return [
+              ...basePrev.slice(0, -1),
+              {
+                ...updatedLast,
+                content: updatedLast.content + (needsSpace ? " " : "") + chunkText,
+              },
+            ];
+          }
+
+          return [
+            ...basePrev,
+            {
+              role: "ai",
+              content: chunkText,
+              isLiveVoice: true,
+            },
+          ];
+        });
+      },
+      onError: (err) => {
+        setLiveError(err);
+      },
+      onAudioLevel: (lvl) => {
+        setAudioLevel(lvl);
+      },
+    });
+    client.primeAudio();
+    clientRef.current = client;
+
     try {
       const user = auth.currentUser;
       const idToken = user ? await user.getIdToken() : undefined;
       const config = await getGeminiLiveConfig(idToken);
 
-      if (config.error || !config.apiKey) {
-        setLiveError(config.error || "Chiave Gemini non disponibile.");
+      if (config.error || !config.wsUrl) {
+        client.disconnect();
+        clientRef.current = null;
+        setLiveError(config.error || "Sessione Gemini Live non disponibile.");
         setLiveStatus("disconnected");
         return;
       }
@@ -325,81 +406,10 @@ export default function RicettarioPage() {
         }
       }
 
-      const client = new GeminiLiveClient(config.apiKey, config.model, {
-        onStatusChange: (newStatus) => {
-          setLiveStatus(newStatus);
-          if (newStatus === "connected") {
-            playChime("start");
-          }
-        },
-        onTranscript: (chunkText, speaker, isInterim) => {
-          setMessages((prev) => {
-            const targetRole = speaker === "chef" ? "ai" : "user";
-            const last = prev[prev.length - 1];
-
-            if (targetRole === "user") {
-              if (last && last.role === "user" && last.isLiveVoice && last.isInterim) {
-                return [
-                  ...prev.slice(0, -1),
-                  { ...last, content: chunkText, isInterim: !!isInterim },
-                ];
-              }
-              return [
-                ...prev,
-                {
-                  role: "user",
-                  content: chunkText,
-                  isLiveVoice: true,
-                  isInterim: !!isInterim,
-                },
-              ];
-            }
-
-            let basePrev = prev;
-            if (last && last.role === "user" && last.isInterim) {
-              basePrev = [
-                ...prev.slice(0, -1),
-                { ...last, isInterim: false },
-              ];
-            }
-
-            const updatedLast = basePrev[basePrev.length - 1];
-            if (updatedLast && updatedLast.role === "ai" && updatedLast.isLiveVoice) {
-              const needsSpace =
-                !updatedLast.content.endsWith(" ") &&
-                !chunkText.startsWith(" ") &&
-                !chunkText.startsWith(",") &&
-                !chunkText.startsWith(".");
-              return [
-                ...basePrev.slice(0, -1),
-                {
-                  ...updatedLast,
-                  content: updatedLast.content + (needsSpace ? " " : "") + chunkText,
-                },
-              ];
-            }
-
-            return [
-              ...basePrev,
-              {
-                role: "ai",
-                content: chunkText,
-                isLiveVoice: true,
-              },
-            ];
-          });
-        },
-        onError: (err) => {
-          setLiveError(err);
-        },
-        onAudioLevel: (lvl) => {
-          setAudioLevel(lvl);
-        },
-      });
-
-      clientRef.current = client;
-      await client.connect(fullContext);
+      await client.connect(fullContext, { wsUrl: config.wsUrl, model: config.model });
     } catch (err) {
+      client.disconnect();
+      clientRef.current = null;
       console.error("Errore avvio Live Chef:", err);
       setLiveError(err instanceof Error ? err.message : "Errore connessione.");
       setLiveStatus("disconnected");

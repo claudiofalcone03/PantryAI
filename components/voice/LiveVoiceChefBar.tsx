@@ -19,6 +19,11 @@ import type { PantryContextProduct } from "@/lib/genkit/types";
 import { auth, db } from "@/lib/firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { getProductsByPantry, getExpiringProductsByPantry } from "@/lib/firestore/products";
+import {
+  getDietaryPreferences,
+  getMemoryFacts,
+  formatUserDietAndMemoryContext,
+} from "@/lib/firestore/userMemory";
 
 interface TranscriptMessage {
   id: string;
@@ -69,6 +74,9 @@ export function LiveVoiceChefBar({
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.25);
+      osc.onended = () => {
+        ctx.close().catch(() => {});
+      };
     } catch {
       // Audio feedback facoltativo
     }
@@ -103,13 +111,13 @@ export function LiveVoiceChefBar({
           return;
         }
 
-        if (!config.apiKey) {
-          setErrorMessage("Chiave Gemini API non configurata nel server.");
+        if (!config.wsUrl) {
+          setErrorMessage("Sessione Gemini Live non disponibile.");
           setStatus("disconnected");
           return;
         }
 
-        const client = new GeminiLiveClient(config.apiKey, config.model, {
+        const client = new GeminiLiveClient({ wsUrl: config.wsUrl, model: config.model }, {
           onStatusChange: (newStatus) => {
             if (!isMounted) return;
             setStatus(newStatus);
@@ -186,7 +194,22 @@ export function LiveVoiceChefBar({
                 };
               });
 
-              fullPantryContext = await buildLiveChefPantryContext(mappedProducts, systemContext);
+              let userDietaryContext = "";
+              try {
+                const [dietPrefs, activeFacts] = await Promise.all([
+                  getDietaryPreferences(user.uid),
+                  getMemoryFacts(user.uid, true),
+                ]);
+                userDietaryContext = formatUserDietAndMemoryContext(dietPrefs, activeFacts);
+              } catch (dErr) {
+                console.warn("Avviso recupero preferenze dietetiche Chef Vocale:", dErr);
+              }
+
+              fullPantryContext = await buildLiveChefPantryContext(
+                mappedProducts,
+                systemContext,
+                userDietaryContext
+              );
             }
           } catch (ctxErr) {
             console.warn("Avviso recupero prodotti dispensa per Chef Vocale:", ctxErr);

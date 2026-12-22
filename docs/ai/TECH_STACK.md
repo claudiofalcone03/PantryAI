@@ -8,7 +8,7 @@ This document defines the exact technology stack, package versions, framework co
 
 | Layer | Package / Technology | Exact Version | Purpose / Architectural Role |
 |---|---|---|---|
-| **Framework** | `next` | `16.2.6` | App Router, Server Components, Server Actions (`"use server"`), Route Handlers |
+| **Framework** | `next` | `16.5.3` | App Router, Server Components, Server Actions (`"use server"`), Route Handlers |
 | **UI Runtime** | `react` / `react-dom` | `19.2.4` | React 19 concurrent features, action hooks, transitions |
 | **Language** | `typescript` | `^5.0.0` | Strict type checking (`"strict": true`, `"moduleResolution": "bundler"`) |
 | **Styling** | `tailwindcss` | `^4.0.0` | CSS-first configuration via `@import "tailwindcss";` |
@@ -16,11 +16,11 @@ This document defines the exact technology stack, package versions, framework co
 | **Icons** | `lucide-react` | `^1.16.0` | System-wide SVG iconography |
 | **AI Orchestration** | `genkit` | `^1.39.0` | Google Genkit framework for typed flows and tools |
 | **AI Google Plugin** | `@genkit-ai/google-genai`| `^1.39.0` | Gemini model provider plugin |
-| **Schema Validation**| `zod` | `^3.24.2` | Input/output schema contracts for Genkit flows & actions |
+| **Schema Validation**| `zod` | `^3.25.0` | Input/output schema contracts for Genkit flows, REST API v1 & MCP |
 | **Client Firebase** | `firebase` | `^12.13.0` | Client Firestore with persistent multi-tab cache, Google OAuth |
 | **Server Firebase** | `firebase-admin` | `^14.1.0` | Admin Firestore, FCM Web Push multicast, service account |
 | **PWA Service Worker**| `@serwist/next`, `serwist`| `^9.5.11` | Workbox-based service worker generator (`app/sw.ts` -> `public/sw.js`) |
-| **MCP Protocol** | `@modelcontextprotocol/sdk`| `^1.29.0` | Model Context Protocol SDK for HTTP and stdio servers |
+| **MCP Protocol** | `@modelcontextprotocol/sdk`| `^1.32.3` | Model Context Protocol SDK for HTTP and stdio servers |
 | **Barcode Scanner** | `html5-qrcode` | `^2.3.8` | Browser camera barcode/QR scanner integration |
 | **Test Runner** | `tsx` | `^4.19.2` | TypeScript execution for Node.js scripts (`scripts/test-genkit-flows.mjs`) |
 
@@ -106,6 +106,6 @@ The following environment variables configure the development and production run
 | `FIREBASE_PRIVATE_KEY` | Optional* | Server | Private key for service account (alternative to JSON string) |
 | `CRON_SECRET` | Optional | Server | Bearer token securing `/api/cron/check-expirations` |
 | `NEXT_PUBLIC_APP_URL` | Optional | Client & Server | Base URL of deployed application (defaults to `http://localhost:3000`) |
-| `PANTRY_MCP_TOKEN` | Optional | CLI Script | Default token for `scripts/mcp-server.mjs` stdio transport |
+| `PANTRY_MCP_TOKEN` | Optional | CLI Script | Default token for `scripts/mcp-stdio.ts` stdio transport (required, no DB fallback) |
 
 *\* At least one Firebase Admin authentication method is required for server routes (`/api/mcp`, `/api/cron/*`, FCM notifications).*

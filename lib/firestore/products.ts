@@ -1,78 +1,91 @@
 import { db } from "../firebase";
-import { collection, doc, setDoc, getDocs, query, where, deleteDoc, updateDoc, serverTimestamp, Timestamp } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  setDoc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+  updateDoc,
+  writeBatch,
+  runTransaction,
+  serverTimestamp,
+  Timestamp,
+} from "firebase/firestore";
 import type { Product } from "../../types/firestore/productType";
-import { withClientPerformanceTracking } from '@/lib/performance-logger.client';
+import type { ProductHistoryLog } from "../../types/firestore/productHistoryType";
+import { withClientPerformanceTracking } from "@/lib/performance-logger.client";
+import { addMonthsClamped, diffCalendarDays } from "@/lib/domain/dates";
+import {
+  buildZeroQuantityResetPatch,
+  classifyConsumptionResolution,
+  getEffectiveExpiryDate,
+} from "@/lib/domain/expiry";
+import { getFoodIcon } from "@/lib/domain/foodIcons";
 
+const BATCH_CHUNK_SIZE = 450;
 
-
-
-//Recupera  i prodotti associati a una specifica dispensa
-export async function getProductsByPantry(pantryId: string): Promise<Product[]> {
-  return withClientPerformanceTracking('db-latency', 'getProductsByPantry', async () => {
-    const productsRef = collection(db, "products");
-    const q = query(productsRef, where("productPantryId", "==", pantryId));
-
-    const querySnapshot = await getDocs(q);
-    const products: Product[] = [];
-    const zeroQtyExpiredDocsToClean: string[] = [];
-
-    querySnapshot.forEach((docSnap) => {
-      const data = docSnap.data() as Product;
-      const prod: Product = {
-        productId: docSnap.id,
-        ...data,
-      };
-
-      // Se la quantità si è ridotta a zero e ha ancora una data di scadenza, rimuovila
-      if (
-        (prod.productQuantity === undefined || prod.productQuantity <= 0) &&
-        (prod.expiryDateProduct || prod.productOpenedExpiryAt || prod.productFrozenExpiryAt)
-      ) {
-        prod.productQuantity = 0;
-        prod.expiryDateProduct = null;
-        prod.productOpenedExpiryAt = null;
-        prod.productFrozenExpiryAt = null;
-        prod.originalExpiryDateBeforeFreeze = null;
-        zeroQtyExpiredDocsToClean.push(docSnap.id);
-      }
-
-      products.push(prod);
-    });
-
-    // Pulisci in background su Firestore i documenti con quantità zero che avevano ancora una data di scadenza
-    if (zeroQtyExpiredDocsToClean.length > 0 && typeof window !== "undefined") {
-      Promise.allSettled(
-        zeroQtyExpiredDocsToClean.map((id) =>
-          updateDoc(doc(db, "products", id), {
-            expiryDateProduct: null,
-            productOpenedExpiryAt: null,
-            productFrozenExpiryAt: null,
-            originalExpiryDateBeforeFreeze: null,
-            productUpdatedAt: serverTimestamp(),
-          })
-        )
-      ).catch((err) => console.warn("[PantryAI] Errore pulizia scadenza quantità zero:", err));
+async function commitOpsInChunks(
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += BATCH_CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + BATCH_CHUNK_SIZE)) {
+      op(batch);
     }
-
-    return products;
-  }, (res) => res.length);
+    await batch.commit();
+  }
 }
 
-//Aggiunge un nuovo prodotto al database
-export async function addProduct(
-  productData: Omit<Product, "productId" | "productCreatedAt" | "productUpdatedAt"> //Questi campi sono generati automaticamente dal sistema
-): Promise<string> {
-  return withClientPerformanceTracking('db-latency', 'addProduct', async () => {
-    const productRef = doc(collection(db, "products"));
-    const isZeroQuantity = productData.productQuantity !== undefined && productData.productQuantity <= 0;
+/**
+ * Recupera i prodotti associati a una specifica dispensa (read-only: nessuna scrittura in GET).
+ */
+export async function getProductsByPantry(pantryId: string): Promise<Product[]> {
+  return withClientPerformanceTracking(
+    "db-latency",
+    "getProductsByPantry",
+    async () => {
+      const productsRef = collection(db, "products");
+      const q = query(productsRef, where("productPantryId", "==", pantryId));
 
-    const newProduct: Product = {
+      const querySnapshot = await getDocs(q);
+      const products: Product[] = [];
+
+      querySnapshot.forEach((docSnap) => {
+        const data = docSnap.data() as Product;
+        products.push({
+          ...data,
+          productId: docSnap.id,
+        });
+      });
+
+      return products;
+    },
+    (res) => res.length
+  );
+}
+
+/**
+ * Aggiunge un nuovo prodotto al database.
+ */
+export async function addProduct(
+  productData: Omit<Product, "productId" | "productCreatedAt" | "productUpdatedAt">
+): Promise<string> {
+  return withClientPerformanceTracking("db-latency", "addProduct", async () => {
+    const productRef = doc(collection(db, "products"));
+    const isZeroQuantity = (productData.productQuantity ?? 0) <= 0;
+
+    const newProduct: Record<string, unknown> = {
       ...productData,
-      productQuantity: isZeroQuantity ? 0 : productData.productQuantity,
-      // Se la quantità iniziale è zero, rimuovi la data di scadenza
-      expiryDateProduct: isZeroQuantity ? null : (productData.expiryDateProduct || null),
-      productOpenedExpiryAt: isZeroQuantity ? null : (productData.productOpenedExpiryAt || null),
-      productFrozenExpiryAt: isZeroQuantity ? null : (productData.productFrozenExpiryAt || null),
+      ...(isZeroQuantity
+        ? buildZeroQuantityResetPatch()
+        : {
+            productQuantity: productData.productQuantity,
+            expiryDateProduct: productData.expiryDateProduct || null,
+            productOpenedExpiryAt: productData.productOpenedExpiryAt || null,
+            productFrozenExpiryAt: productData.productFrozenExpiryAt || null,
+          }),
       productId: productRef.id,
       productCreatedAt: serverTimestamp() as Timestamp,
     };
@@ -82,271 +95,312 @@ export async function addProduct(
   });
 }
 
-//Aggiorna i dati di un prodotto esistente
+/**
+ * Aggiorna i dati di un prodotto esistente applicando il reset canonico quando productQuantity <= 0.
+ */
 export async function updateProduct(
   productId: string,
   productData: Partial<Omit<Product, "productId" | "productCreatedAt">>
 ): Promise<void> {
-  return withClientPerformanceTracking('db-latency', 'updateProduct', async () => {
+  return withClientPerformanceTracking("db-latency", "updateProduct", async () => {
     const productRef = doc(db, "products", productId);
 
-    const updatedData: Record<string, any> = {
+    const updatedData: Record<string, unknown> = {
       ...productData,
       productUpdatedAt: serverTimestamp(),
     };
 
-    // Quando la quantità si riduce a zero, rimuovi la data di scadenza
     if (productData.productQuantity !== undefined && productData.productQuantity <= 0) {
-      updatedData.productQuantity = 0;
-      updatedData.expiryDateProduct = null;
-      updatedData.productOpenedExpiryAt = null;
-      updatedData.productFrozenExpiryAt = null;
-      updatedData.originalExpiryDateBeforeFreeze = null;
+      Object.assign(updatedData, buildZeroQuantityResetPatch());
     }
 
     await updateDoc(productRef, updatedData);
   });
 }
 
-//Elimina un prodotto dal database
-export async function deleteProduct(productId: string): Promise<void> {
-  return withClientPerformanceTracking('db-latency', 'deleteProduct', async () => {
+/**
+ * Elimina un prodotto e scollega in writeBatch eventuali voci correlate nella lista della spesa.
+ */
+export async function deleteProduct(productId: string, pantryId?: string): Promise<void> {
+  return withClientPerformanceTracking("db-latency", "deleteProduct", async () => {
     const productRef = doc(db, "products", productId);
-    await deleteDoc(productRef);
+    let targetPantryId = pantryId;
+
+    if (!targetPantryId) {
+      const snap = await getDoc(productRef);
+      if (!snap.exists()) return;
+      targetPantryId = (snap.data() as Product).productPantryId;
+    }
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    if (targetPantryId) {
+      const q = query(
+        collection(db, "shoppingListItems"),
+        where("listItemPantryId", "==", targetPantryId),
+        where("listItemProductId", "==", productId)
+      );
+      const shoppingSnap = await getDocs(q);
+      shoppingSnap.forEach((itemDoc) => {
+        ops.push((batch) => {
+          batch.update(itemDoc.ref, {
+            listItemProductId: null,
+            listItemUpdatedAt: serverTimestamp(),
+          });
+        });
+      });
+    }
+
+    ops.push((batch) => {
+      batch.delete(productRef);
+    });
+
+    await commitOpsInChunks(ops);
   });
 }
 
-// Recupera i prodotti in scadenza o già scaduti entro 7 giorni
+/**
+ * Recupera i prodotti in scadenza entro N giorni usando getEffectiveExpiryDate e diffCalendarDays.
+ * Accetta `preloadedProducts` per evitare query duplicate quando l'inventario è già caricato.
+ */
 export async function getExpiringProductsByPantry(
   pantryId: string,
-  daysUntilExpiry: number = 7
+  daysUntilExpiry: number = 7,
+  preloadedProducts?: Product[]
 ): Promise<Product[]> {
-  return withClientPerformanceTracking('db-latency', 'getExpiringProductsByPantry', async () => {
-    const productsRef = collection(db, "products");
+  return withClientPerformanceTracking(
+    "db-latency",
+    "getExpiringProductsByPantry",
+    async () => {
+      const allProducts = preloadedProducts ?? (await getProductsByPantry(pantryId));
+      const now = new Date();
 
-    const targetDate = new Date();
-    targetDate.setDate(targetDate.getDate() + daysUntilExpiry);
+      const expiring = allProducts
+        .map((product) => ({
+          product,
+          effectiveDate: getEffectiveExpiryDate(product),
+        }))
+        .filter(({ effectiveDate }) => {
+          if (!effectiveDate) return false;
+          return diffCalendarDays(effectiveDate, now) <= daysUntilExpiry;
+        })
+        .sort((a, b) => a.effectiveDate!.getTime() - b.effectiveDate!.getTime())
+        .map(({ product }) => product);
 
-    const q = query(
-      productsRef,
-      where("productPantryId", "==", pantryId),
-      where("expiryDateProduct", "<=", Timestamp.fromDate(targetDate))
-    );
-
-    const querySnapshot = await getDocs(q);
-    const products: Product[] = [];
-
-    querySnapshot.forEach((docSnap) => {
-      products.push({
-        productId: docSnap.id,
-        ...docSnap.data()
-      } as Product);
-    });
-
-    // Ordina in memoria per sicurezza (dal più scaduto/più vicino alla scadenza al più lontano)
-    products.sort((a, b) => {
-      const dateA = a.expiryDateProduct?.toMillis() || Number.MAX_SAFE_INTEGER;
-      const dateB = b.expiryDateProduct?.toMillis() || Number.MAX_SAFE_INTEGER;
-      return dateA - dateB;
-    });
-
-    return products;
-  }, (res) => res.length);
+      return expiring;
+    },
+    (res) => res.length
+  );
 }
 
 /**
- * Congela un alimento: salva la data originale e imposta la nuova data di scadenza nel freezer
+ * Congela un alimento in transazione atomica usando addMonthsClamped.
  */
 export async function freezeProduct(
   productId: string,
   monthsDuration: number = 3,
   customExpiryDate?: Date
 ): Promise<void> {
-  return withClientPerformanceTracking('db-latency', 'freezeProduct', async () => {
-    const { getDoc } = await import("firebase/firestore");
+  return withClientPerformanceTracking("db-latency", "freezeProduct", async () => {
     const productRef = doc(db, "products", productId);
-    const snap = await getDoc(productRef);
-    if (!snap.exists()) throw new Error("Prodotto non trovato");
+    const safeMonths =
+      Number.isFinite(monthsDuration) && monthsDuration > 0 ? Math.floor(monthsDuration) : 3;
 
-    const currentData = snap.data() as Product;
-    const now = new Date();
-    
-    // Calcola la scadenza nel freezer
-    let frozenExpiry: Date;
-    if (customExpiryDate) {
-      frozenExpiry = customExpiryDate;
-    } else {
-      frozenExpiry = new Date(now);
-      frozenExpiry.setMonth(frozenExpiry.getMonth() + monthsDuration);
-    }
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(productRef);
+      if (!snap.exists()) throw new Error("Prodotto non trovato");
 
-    await updateDoc(productRef, {
-      isFrozen: true,
-      productFrozenAt: Timestamp.fromDate(now),
-      productFrozenExpiryAt: Timestamp.fromDate(frozenExpiry),
-      frozenMonthsDuration: monthsDuration,
-      originalExpiryDateBeforeFreeze: currentData.originalExpiryDateBeforeFreeze || currentData.expiryDateProduct || null,
-      productUpdatedAt: serverTimestamp(),
+      const currentData = snap.data() as Product;
+      const now = new Date();
+      const frozenExpiry = customExpiryDate ?? addMonthsClamped(now, safeMonths);
+
+      tx.update(productRef, {
+        isFrozen: true,
+        productFrozenAt: Timestamp.fromDate(now),
+        productFrozenExpiryAt: Timestamp.fromDate(frozenExpiry),
+        frozenMonthsDuration: safeMonths,
+        originalExpiryDateBeforeFreeze:
+          currentData.originalExpiryDateBeforeFreeze || currentData.expiryDateProduct || null,
+        productUpdatedAt: serverTimestamp(),
+      });
     });
   });
 }
 
 /**
- * Scongela un alimento con scelta tra consumo immediato (entro ore) o ripristino data originale
+ * Scongela un alimento in transazione atomica.
+ * In modalità `consume_soon` azzera i campi freezer e rimuove eventuale `expiryDateProduct`
+ * già precedente alla nuova data post-scongelamento (evita prodotti subito segnati "Scaduti").
  */
 export async function unfreezeProduct(
   productId: string,
-  mode: 'consume_soon' | 'restore_original' = 'consume_soon',
+  mode: "consume_soon" | "restore_original" = "consume_soon",
   hoursToConsume: number = 48
 ): Promise<void> {
-  return withClientPerformanceTracking('db-latency', 'unfreezeProduct', async () => {
-    const { getDoc } = await import("firebase/firestore");
+  return withClientPerformanceTracking("db-latency", "unfreezeProduct", async () => {
     const productRef = doc(db, "products", productId);
-    const snap = await getDoc(productRef);
-    if (!snap.exists()) throw new Error("Prodotto non trovato");
+    const safeHours = Number.isFinite(hoursToConsume) && hoursToConsume > 0 ? hoursToConsume : 48;
 
-    const currentData = snap.data() as Product;
-    const now = new Date();
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(productRef);
+      if (!snap.exists()) throw new Error("Prodotto non trovato");
 
-    if (mode === 'consume_soon') {
-      const openedExpiry = new Date(now.getTime() + hoursToConsume * 60 * 60 * 1000);
-      await updateDoc(productRef, {
-        isFrozen: false,
-        productOpenedAt: Timestamp.fromDate(now),
-        productOpenedExpiryAt: Timestamp.fromDate(openedExpiry),
-        shelfLifeDays: Math.ceil(hoursToConsume / 24),
-        productFrozenExpiryAt: null,
-        productUpdatedAt: serverTimestamp(),
-      });
-    } else {
-      // Ripristina data originale
-      const originalDate = currentData.originalExpiryDateBeforeFreeze || currentData.expiryDateProduct || null;
-      await updateDoc(productRef, {
-        isFrozen: false,
-        expiryDateProduct: originalDate,
-        productFrozenAt: null,
-        productFrozenExpiryAt: null,
-        originalExpiryDateBeforeFreeze: null,
-        productUpdatedAt: serverTimestamp(),
-      });
-    }
+      const currentData = snap.data() as Product;
+      const now = new Date();
+
+      if (mode === "consume_soon") {
+        const openedExpiry = new Date(now.getTime() + safeHours * 60 * 60 * 1000);
+        const existingPkgExp = currentData.expiryDateProduct?.toDate?.();
+        const shouldClearPastPkgExp =
+          existingPkgExp instanceof Date && existingPkgExp.getTime() < openedExpiry.getTime();
+
+        tx.update(productRef, {
+          isFrozen: false,
+          isOpened: true,
+          productOpenedAt: Timestamp.fromDate(now),
+          productOpenedExpiryAt: Timestamp.fromDate(openedExpiry),
+          shelfLifeDays: Math.ceil(safeHours / 24),
+          productFrozenAt: null,
+          productFrozenExpiryAt: null,
+          originalExpiryDateBeforeFreeze: null,
+          ...(shouldClearPastPkgExp ? { expiryDateProduct: null } : {}),
+          productUpdatedAt: serverTimestamp(),
+        });
+      } else {
+        const originalDate =
+          currentData.originalExpiryDateBeforeFreeze || currentData.expiryDateProduct || null;
+        tx.update(productRef, {
+          isFrozen: false,
+          expiryDateProduct: originalDate,
+          productFrozenAt: null,
+          productFrozenExpiryAt: null,
+          originalExpiryDateBeforeFreeze: null,
+          productUpdatedAt: serverTimestamp(),
+        });
+      }
+    });
   });
 }
 
 /**
- * Segna un alimento come aperto, calcolando la scadenza in base a shelfLifeDays
+ * Segna un alimento come aperto in transazione atomica.
  */
 export async function openProduct(
   productId: string,
   shelfLifeDaysOverride?: number
 ): Promise<void> {
-  return withClientPerformanceTracking('db-latency', 'openProduct', async () => {
-    const { getDoc } = await import("firebase/firestore");
+  return withClientPerformanceTracking("db-latency", "openProduct", async () => {
     const productRef = doc(db, "products", productId);
-    const snap = await getDoc(productRef);
-    if (!snap.exists()) throw new Error("Prodotto non trovato");
 
-    const currentData = snap.data() as Product;
-    const now = new Date();
-    const shelfLife = shelfLifeDaysOverride ?? currentData.shelfLifeDays ?? 3;
-    const openedExpiry = new Date(now.getTime() + shelfLife * 24 * 60 * 60 * 1000);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(productRef);
+      if (!snap.exists()) throw new Error("Prodotto non trovato");
 
-    await updateDoc(productRef, {
-      isOpened: true,
-      productOpenedAt: Timestamp.fromDate(now),
-      productOpenedExpiryAt: Timestamp.fromDate(openedExpiry),
-      shelfLifeDays: shelfLife,
-      productUpdatedAt: serverTimestamp(),
+      const currentData = snap.data() as Product;
+      const now = new Date();
+      const shelfLife =
+        typeof shelfLifeDaysOverride === "number" && shelfLifeDaysOverride > 0
+          ? shelfLifeDaysOverride
+          : currentData.shelfLifeDays && currentData.shelfLifeDays > 0
+          ? currentData.shelfLifeDays
+          : 3;
+      const openedExpiry = new Date(now.getTime() + shelfLife * 24 * 60 * 60 * 1000);
+
+      tx.update(productRef, {
+        isOpened: true,
+        productOpenedAt: Timestamp.fromDate(now),
+        productOpenedExpiryAt: Timestamp.fromDate(openedExpiry),
+        shelfLifeDays: shelfLife,
+        productUpdatedAt: serverTimestamp(),
+      });
     });
   });
 }
 
 /**
- * Consuma una quantità di alimento (o lo rimuove se azzerato) e aggiunge il log storico
+ * Consuma una quantità di alimento in transazione atomica con storico integrato.
+ * A quantità <= 0 porta il prodotto a qty: 0 con reset canonico (non elimina la scheda).
  */
 export async function consumeProduct(
   productId: string,
   quantityToConsume: number = 1,
-  resolution: 'consumed' | 'wasted' = 'consumed'
+  resolution: "consumed" | "wasted" = "consumed"
 ): Promise<void> {
-  return withClientPerformanceTracking('db-latency', 'consumeProduct', async () => {
-    const { getDoc } = await import("firebase/firestore");
+  if (!Number.isFinite(quantityToConsume) || quantityToConsume <= 0) {
+    return;
+  }
+
+  return withClientPerformanceTracking("db-latency", "consumeProduct", async () => {
     const productRef = doc(db, "products", productId);
-    const snap = await getDoc(productRef);
-    if (!snap.exists()) throw new Error("Prodotto non trovato");
 
-    const currentData = snap.data() as Product;
-    const currentQty = currentData.productQuantity || 1;
-    const remainingQty = Math.max(0, currentQty - quantityToConsume);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(productRef);
+      if (!snap.exists()) throw new Error("Prodotto non trovato");
 
-    if (remainingQty <= 0) {
-      await deleteDoc(productRef);
-    } else {
-      await updateDoc(productRef, {
-        productQuantity: remainingQty,
-        productUpdatedAt: serverTimestamp(),
-      });
-    }
+      const currentData = snap.data() as Product;
+      const currentQty = currentData.productQuantity ?? 0;
+      if (currentQty <= 0) return;
 
-    // Se associato a dispensa, aggiunge log allo storico
-    if (currentData.productPantryId) {
-      try {
-        const { addProductHistoryLog } = await import("./productHistory");
-        const { getEffectiveExpiryDate } = await import("./pantries");
+      const consumedQty = Math.min(currentQty, quantityToConsume);
+      const remainingQty = Math.max(0, currentQty - consumedQty);
 
-        let finalResolution: 'consumed' | 'rescued' | 'wasted' = resolution;
-        if (resolution === 'consumed') {
-          const effectiveExpiryDate = getEffectiveExpiryDate(currentData);
-          if (effectiveExpiryDate) {
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const expCopy = new Date(effectiveExpiryDate);
-            expCopy.setHours(0, 0, 0, 0);
-            const diffTime = expCopy.getTime() - today.getTime();
-            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-            if (diffDays <= 3 && diffDays >= 0) {
-              finalResolution = 'rescued';
-            }
-          }
-        }
+      if (remainingQty <= 0) {
+        tx.update(productRef, {
+          ...buildZeroQuantityResetPatch(),
+          productUpdatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(productRef, {
+          productQuantity: remainingQty,
+          productUpdatedAt: serverTimestamp(),
+        });
+      }
 
-        await addProductHistoryLog(currentData.productPantryId, {
-          productId: currentData.productId,
+      if (currentData.productPantryId) {
+        const finalResolution = classifyConsumptionResolution(currentData, resolution);
+        const historyRef = doc(collection(db, "pantries", currentData.productPantryId, "history"));
+        const logEntry: ProductHistoryLog = {
+          logId: historyRef.id,
+          productId: snap.id,
           productName: currentData.productName,
           productCategory: currentData.productCategory,
-          quantityHistory: Math.min(currentQty, quantityToConsume),
+          quantityHistory: consumedQty,
+          pantryId: currentData.productPantryId,
+          resolvedAt: serverTimestamp() as Timestamp,
           resolution: finalResolution,
-          carbonFootprint: currentData.carbonFootprint || null,
-        });
-      } catch (logErr) {
-        console.warn("Avviso registrazione storico consumo:", logErr);
+          carbonFootprint: currentData.carbonFootprint ?? null,
+        };
+        tx.set(historyRef, logEntry);
       }
-    }
+    });
   });
 }
 
 /**
- * Assegna automaticamente l'icona/emoji migliore a tutti i prodotti di una dispensa
- * che non hanno ancora un'icona personalizzata definita.
+ * Assegna automaticamente l'icona migliore ai prodotti sprovvisti tramite writeBatch chunkati (<=450).
+ * Scrive anche il fallback "🍽️" per evitare loop infiniti di auto-assegnazione.
  */
 export async function autoAssignIconsToPantryProducts(pantryId: string): Promise<number> {
-  const { getFoodIcon } = await import("@/lib/utils/foodIcons");
   const products = await getProductsByPantry(pantryId);
-  let updatedCount = 0;
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
 
   for (const prod of products) {
     if (!prod.productId) continue;
     if (!prod.productIcon || prod.productIcon.trim() === "") {
-      const resolvedIcon = getFoodIcon(prod.productName, prod.productCategory);
-      if (resolvedIcon && resolvedIcon !== "🍽️") {
-        await updateProduct(prod.productId, { productIcon: resolvedIcon });
-        updatedCount++;
-      }
+      const resolvedIcon = getFoodIcon(prod.productName, prod.productCategory) || "🍽️";
+      const productRef = doc(db, "products", prod.productId);
+      ops.push((batch) => {
+        batch.update(productRef, {
+          productIcon: resolvedIcon,
+          productUpdatedAt: serverTimestamp(),
+        });
+      });
     }
   }
 
-  return updatedCount;
+  if (ops.length > 0) {
+    await commitOpsInChunks(ops);
+  }
+
+  return ops.length;
 }
-
-
-

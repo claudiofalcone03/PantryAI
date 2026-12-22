@@ -1,31 +1,55 @@
-import { db } from "../firebase";
-import { doc, getDoc, updateDoc, serverTimestamp, setDoc, arrayUnion, arrayRemove } from "firebase/firestore";
-import type { UserProfile, UserNotificationPreferences, SortCriteria } from "../../types/firestore/userProfileType";
+import { auth, db } from "../firebase";
+import { doc, getDoc, updateDoc, setDoc, arrayUnion, arrayRemove } from "firebase/firestore";
+import type {
+  UserProfile,
+  UserNotificationPreferences,
+  SortCriteria,
+} from "../../types/firestore/userProfileType";
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: UserNotificationPreferences = {
   enabled: true,
-  notifyOnExpiryDays: 2, // avviso con 2 giorni di anticipo
+  notifyOnExpiryDays: 2,
   notifyOpenedProducts: true,
   notifyLowStock: false,
-  preferredHour: 9,
+  preferredHour: 8,
 };
 
-/**
- * Genera un token sicuro randomico per l'autenticazione MCP
- */
-export function generateMcpToken(): string {
-  // Genera stringa crittograficamente casuale nel formato: pantry_mcp_<random32chars>
-  if (typeof crypto !== "undefined" && crypto.randomUUID) {
-    const p1 = crypto.randomUUID().replace(/-/g, "");
-    const p2 = Math.random().toString(36).substring(2, 10);
-    return `pantry_mcp_${p1}${p2}`;
-  }
-  return `pantry_mcp_${Math.random().toString(36).substring(2, 15)}_${Date.now().toString(36)}`;
+export interface ClientMcpTokenStatus {
+  hasToken: boolean;
+  tokenPrefix: string | null;
+  createdAt: string | null;
 }
 
-/**
- * Recupera il profilo completo di un utente
- */
+async function callMcpTokenApi<T>(method: "GET" | "POST" | "DELETE"): Promise<T> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("Devi effettuare l'accesso per gestire il token MCP.");
+  }
+
+  const idToken = await user.getIdToken();
+  const res = await fetch("/api/v1/mcp/token", {
+    method,
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+
+  const payload = (await res.json().catch(() => null)) as
+    | { ok: true; data: T }
+    | { ok: false; error?: { message?: string } }
+    | null;
+
+  if (!res.ok || !payload || !payload.ok) {
+    const message =
+      payload && "error" in payload && payload.error?.message
+        ? payload.error.message
+        : `Errore gestione token MCP (${res.status}).`;
+    throw new Error(message);
+  }
+
+  return payload.data;
+}
+
 export async function getUserProfile(userId: string): Promise<UserProfile | null> {
   const userRef = doc(db, "users", userId);
   const snap = await getDoc(userRef);
@@ -34,73 +58,50 @@ export async function getUserProfile(userId: string): Promise<UserProfile | null
 }
 
 /**
- * Genera o rigenera il token MCP per l'utente corrente
+ * Legge solo lo stato del token MCP (senza esporre mai il token in chiaro).
  */
-export async function rotateUserMcpToken(userId: string): Promise<string> {
-  const userRef = doc(db, "users", userId);
-  const newToken = generateMcpToken();
-
-  await setDoc(userRef, {
-    mcpToken: newToken,
-    mcpTokenCreatedAt: serverTimestamp(),
-  }, { merge: true });
-
-  return newToken;
+export async function getUserMcpTokenStatus(): Promise<ClientMcpTokenStatus> {
+  return callMcpTokenApi<ClientMcpTokenStatus>("GET");
 }
 
 /**
- * Revoca il token MCP dell'utente impostandolo a null
+ * Rigenera il token MCP lato server (salva solo hash SHA-256) e restituisce il valore in chiaro UNA sola volta.
  */
-export async function revokeUserMcpToken(userId: string): Promise<void> {
-  const userRef = doc(db, "users", userId);
-  await updateDoc(userRef, {
-    mcpToken: null,
-    mcpTokenCreatedAt: null,
-  });
+export async function rotateUserMcpToken(_userId?: string): Promise<string> {
+  void _userId;
+  const data = await callMcpTokenApi<{ token: string; tokenPrefix: string; createdAt: string }>(
+    "POST"
+  );
+  return data.token;
 }
 
 /**
- * Registra un nuovo token FCM per l'utente su Firestore
+ * Revoca il token MCP lato server.
  */
+export async function revokeUserMcpToken(_userId?: string): Promise<void> {
+  void _userId;
+  await callMcpTokenApi<{ revoked: boolean }>("DELETE");
+}
+
 export async function registerFcmToken(userId: string, token: string): Promise<void> {
   if (!userId || !token) return;
   const userRef = doc(db, "users", userId);
-  await setDoc(
-    userRef,
-    {
-      fcmTokens: arrayUnion(token),
-    },
-    { merge: true }
-  );
+  await setDoc(userRef, { fcmTokens: arrayUnion(token) }, { merge: true });
 }
 
-/**
- * Rimuove un token FCM revocato o non più valido per l'utente
- */
 export async function unregisterFcmToken(userId: string, token: string): Promise<void> {
   if (!userId || !token) return;
   const userRef = doc(db, "users", userId);
-  await updateDoc(userRef, {
-    fcmTokens: arrayRemove(token),
-  });
+  await updateDoc(userRef, { fcmTokens: arrayRemove(token) });
 }
 
-/**
- * Salva le preferenze di notifica dell'utente
- */
 export async function updateNotificationPreferences(
   userId: string,
   preferences: Partial<UserNotificationPreferences>
 ): Promise<void> {
   if (!userId) return;
   const userRef = doc(db, "users", userId);
-  await setDoc(
-    userRef,
-    {
-      notificationPreferences: preferences,
-    },
-    { merge: true }
-  );
+  await setDoc(userRef, { notificationPreferences: preferences }, { merge: true });
 }
 
 export interface AppNavScreen {
@@ -149,12 +150,21 @@ export const ALL_APP_SCREENS: AppNavScreen[] = [
   },
 ];
 
-export const DEFAULT_NAV_TABS: string[] = ["inventario", "spesa", "piano-settimanale", "ricettario", "spreco"];
-export const DEFAULT_DESKTOP_NAV_TABS: string[] = ["inventario", "spesa", "piano-settimanale", "ricettario", "spreco"];
+export const DEFAULT_NAV_TABS: string[] = [
+  "inventario",
+  "spesa",
+  "piano-settimanale",
+  "ricettario",
+  "spreco",
+];
+export const DEFAULT_DESKTOP_NAV_TABS: string[] = [
+  "inventario",
+  "spesa",
+  "piano-settimanale",
+  "ricettario",
+  "spreco",
+];
 
-/**
- * Salva le preferenze delle schermate di navigazione mobile su Firestore e localStorage
- */
 export async function updateNavTabsPreferences(userId: string, tabs: string[]): Promise<void> {
   if (!userId) return;
   const userRef = doc(db, "users", userId);
@@ -163,16 +173,14 @@ export async function updateNavTabsPreferences(userId: string, tabs: string[]): 
     try {
       localStorage.setItem("user_nav_tabs", JSON.stringify(tabs));
       window.dispatchEvent(new CustomEvent("nav-tabs-updated", { detail: { tabs } }));
-    } catch {
-      // Ignora storage error
-    }
+    } catch {}
   }
 }
 
-/**
- * Salva le preferenze delle schermate della sidebar desktop su Firestore e localStorage
- */
-export async function updateDesktopNavTabsPreferences(userId: string, tabs: string[]): Promise<void> {
+export async function updateDesktopNavTabsPreferences(
+  userId: string,
+  tabs: string[]
+): Promise<void> {
   if (!userId) return;
   const userRef = doc(db, "users", userId);
   await setDoc(userRef, { userProfileDesktopNavTabs: tabs }, { merge: true });
@@ -180,15 +188,10 @@ export async function updateDesktopNavTabsPreferences(userId: string, tabs: stri
     try {
       localStorage.setItem("user_desktop_nav_tabs", JSON.stringify(tabs));
       window.dispatchEvent(new CustomEvent("desktop-nav-tabs-updated", { detail: { tabs } }));
-    } catch {
-      // Ignora storage error
-    }
+    } catch {}
   }
 }
 
-/**
- * Salva simultaneamente le preferenze di navigazione sia Mobile che Desktop
- */
 export async function updateBothNavTabsPreferences(
   userId: string,
   mobileTabs: string[],
@@ -210,18 +213,15 @@ export async function updateBothNavTabsPreferences(
       localStorage.setItem("user_nav_tabs", JSON.stringify(mobileTabs));
       localStorage.setItem("user_desktop_nav_tabs", JSON.stringify(desktopTabs));
       window.dispatchEvent(new CustomEvent("nav-tabs-updated", { detail: { tabs: mobileTabs } }));
-      window.dispatchEvent(new CustomEvent("desktop-nav-tabs-updated", { detail: { tabs: desktopTabs } }));
-    } catch {
-      // Ignora storage error
-    }
+      window.dispatchEvent(
+        new CustomEvent("desktop-nav-tabs-updated", { detail: { tabs: desktopTabs } })
+      );
+    } catch {}
   }
 }
 
 export const STORAGE_KEY_FOOD_WASTE_TELEMETRY = "food_waste_telemetry_enabled";
 
-/**
- * Salva la preferenza di tracciamento spreco alimentare dell'utente
- */
 export async function updateFoodWasteTelemetryPreference(
   userId: string,
   enabled: boolean
@@ -229,28 +229,19 @@ export async function updateFoodWasteTelemetryPreference(
   if (typeof window !== "undefined") {
     try {
       localStorage.setItem(STORAGE_KEY_FOOD_WASTE_TELEMETRY, String(enabled));
-      window.dispatchEvent(new CustomEvent("food-waste-telemetry-changed", { detail: { enabled } }));
-    } catch {
-      // Ignora storage error
-    }
+      window.dispatchEvent(
+        new CustomEvent("food-waste-telemetry-changed", { detail: { enabled } })
+      );
+    } catch {}
   }
 
   if (!userId) return;
   const userRef = doc(db, "users", userId);
-  await setDoc(
-    userRef,
-    {
-      foodWasteTelemetryEnabled: enabled,
-    },
-    { merge: true }
-  );
+  await setDoc(userRef, { foodWasteTelemetryEnabled: enabled }, { merge: true });
 }
 
 export const STORAGE_KEY_INVENTORY_SORT = "inventory_sort_criteria";
 
-/**
- * Salva il criterio di ordinamento preferito per l'inventario su Firestore e localStorage
- */
 export async function updateInventorySortPreference(
   userId: string,
   sort: SortCriteria
@@ -259,26 +250,20 @@ export async function updateInventorySortPreference(
     try {
       localStorage.setItem(STORAGE_KEY_INVENTORY_SORT, sort);
       window.dispatchEvent(new CustomEvent("inventory-sort-changed", { detail: { sort } }));
-    } catch {
-      // Ignora storage error
-    }
+    } catch {}
   }
 
   if (!userId) return;
   const userRef = doc(db, "users", userId);
-  await setDoc(
-    userRef,
-    {
-      inventorySortCriteria: sort,
-    },
-    { merge: true }
-  );
+  await setDoc(userRef, { inventorySortCriteria: sort }, { merge: true });
 }
 
-/**
- * Assicura la sincronizzazione dei dati di base dell'utente su Firestore
- */
-export async function syncUserProfileData(user: { uid: string; email?: string | null; displayName?: string | null; photoURL?: string | null }): Promise<void> {
+export async function syncUserProfileData(user: {
+  uid: string;
+  email?: string | null;
+  displayName?: string | null;
+  photoURL?: string | null;
+}): Promise<void> {
   if (!user?.uid) return;
   try {
     const userRef = doc(db, "users", user.uid);
@@ -293,4 +278,3 @@ export async function syncUserProfileData(user: { uid: string; email?: string | 
     console.warn("[UserProfile] Avviso sincronizzazione profilo utente:", err);
   }
 }
-

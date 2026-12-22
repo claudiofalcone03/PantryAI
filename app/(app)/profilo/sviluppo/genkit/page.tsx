@@ -240,7 +240,7 @@ export default function GenkitFlowsStudioPage() {
               </p>
             </div>
             <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-gray-300">
-              8 Flussi Registrati
+              {GENKIT_FLOWS_MANIFEST.length} Flussi Registrati
             </span>
           </div>
 

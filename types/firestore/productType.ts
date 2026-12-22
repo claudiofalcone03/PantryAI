@@ -12,6 +12,7 @@ export interface Product {
   productUnitOfMeasure?: string;
   expiryDateProduct?: Timestamp | null;   //data scadenza prodotto riportata sulla confezione
   productBarcode?: string | null;
+  isOpened?: boolean | null; // true se la confezione del prodotto è attualmente aperta
   productOpenedAt?: Timestamp | null;      //data apertura prodotto fresco
   productOpenedExpiryAt?: Timestamp | null; //si potrebbe calcolare lato app, ma se voglio filtrare velocemente conviene salcvare questa info
   addToShoppingList: boolean; //lo mantengo per avere un caricamento veloce per la UI nella dispensa

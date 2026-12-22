@@ -1,4 +1,37 @@
 {
-  "indexes": [],
+  "indexes": [
+    {
+      "collectionGroup": "products",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "productPantryId", "order": "ASCENDING" },
+        { "fieldPath": "expiryDateProduct", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "products",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "productPantryId", "order": "ASCENDING" },
+        { "fieldPath": "productShoppingListItemId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "shoppingListItems",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "listItemPantryId", "order": "ASCENDING" },
+        { "fieldPath": "listItemStatus", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "shoppingListItems",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "listItemPantryId", "order": "ASCENDING" },
+        { "fieldPath": "listItemProductId", "order": "ASCENDING" }
+      ]
+    }
+  ],
   "fieldOverrides": []
 }

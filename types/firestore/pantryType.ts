@@ -10,6 +10,7 @@ export interface Pantry {
   pantryCreatedAt: Timestamp;
   pantryUpdatedAt?: Timestamp;
   pantryMembers?: PantryMember[];
+  pantryMemberIds?: string[]; // Array denormalizzato di memberId per query & Security Rules O(1)
   pantryInviteCode?: string;
   pantryCategories?: string[]; //categorie nella dispensa
   pantryCategoryIcons?: Record<string, string>; //mappa opzionale icona/emoji per categoria (es. { "Latticini": "🧀" })

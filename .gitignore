@@ -47,3 +47,6 @@ next-env.d.ts
 certificates
 .genkit
 test-gemini.ts
+brag-output/
+performance-data/*.csv
+lib/.DS_Store
